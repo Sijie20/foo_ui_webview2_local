@@ -39,6 +39,7 @@ namespace ApiErrorCode {
     constexpr const char* OPERATION_PENDING = "OPERATION_PENDING";
     constexpr const char* STALE_TARGET = "STALE_TARGET";
     constexpr const char* LOCKED          = "LOCKED";             // playlist locked etc.
+    constexpr const char* WRITE_LOCKED    = "WRITE_LOCKED";       // metadata file has an in-flight write
     constexpr const char* NOT_SUPPORTED     = "NOT_SUPPORTED";      // operation unsupported by this environment or data
     constexpr const char* PANEL_MODE_UNSUPPORTED = "PANEL_MODE_UNSUPPORTED"; // called from a DUI/CUI panel, needs the standalone window
     constexpr const char* LIBRARY_DISABLED  = "LIBRARY_DISABLED";   // library not enabled

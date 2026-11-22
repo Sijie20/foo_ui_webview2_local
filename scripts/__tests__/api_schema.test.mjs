@@ -271,6 +271,18 @@ describe('api-schema · C++ result structs', () => {
     // Nested objects are not envelopes.
     assert.ok(ns({ run: method(undefined, { type: 'object', additionalProperties: false, properties: { rows: { type: 'array', description: 'x', items: { type: 'object', additionalProperties: false, properties: { success: { type: 'boolean', description: 'x' } } } } } }) }));
   });
+
+  test('a success result can carry a numeric host completion code', () => {
+    const schema = ns({
+      status: method(undefined, {
+        type: 'object',
+        additionalProperties: false,
+        properties: { code: { type: 'integer', description: 'Host completion code.' } },
+      }),
+    });
+    assert.match(emitCppHeader(schema), /std::optional<std::int64_t> code\{\}/);
+    assert.match(emitCppHeader(schema), /api::results::Put\(j, "code", v\.code\)/);
+  });
 });
 
 describe('api-schema · TypeScript declarations', () => {

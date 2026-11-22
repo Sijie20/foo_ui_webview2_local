@@ -12,7 +12,7 @@ import type { JsonValue } from '../json.js';
 
 import type { ApiFailure } from '../responses.js';
 
-import type { AdvancedConfigItem, AlbumInfo, ArtistInfo, ArtworkAvailableEntry, ArtworkBatchRow, ArtworkFolderImage, ArtworkUrlRow, CloudPathState, ConfigComponentInfo, ConfigDspPreset, ConfigLibraryFilePattern, ConfigOutputDevice, ConfigPreferencesPage, ContainerAttachment, ContainerChapter, ContainerTrack, DiscoveryComponentInfo, DiscoveryContextMenuCommand, DiscoveryContextMenuTreeNode, DiscoveryDspEntryInfo, DiscoveryInputFormatType, DiscoveryMainMenuCommand, DiscoveryMainMenuGroup, DiscoveryOutputDeviceEntry, DiscoveryPreferencePageInfo, DiscoverySearchResult, DiscoveryServiceCounts, DiscoveryUIElementInfo, DspAvailableEntry, DspChainEntry, DspPresetEntry, EvalBatchRow, EvalFieldsBatchRow, JitNativeContextDetail, JitNativeEntry, JitNativeTrack, JitSessionDiscovery, JitSessionOperation, JitSessionSnapshot, KeyboardHotkey, LibraryDirectoryNodeInfo, LibraryRootInfo, LibraryTrack, LibraryTrackPartial, LibraryValueCount, MenuTreeNode, MetadataReadBatchItem, MetadataWriteBatchError, OutputDevice, OutputEntry, PanelConfig, PcmDecodeState, PcmRuntimeState, PcmStreamState, PlaycountRow, PlaylistColumnDefinition, PlaylistGroupRun, PlaylistInfo, PlaylistTrack, PlaylistTrackPartial, PortInfo, QueueItem, RecentLibraryTrack, ReplayGainTrackInfo, SpectrumDebugSubscription, SpectrumDebugTarget, SystemApiInfo, SystemPluginInfo, Track, TrackTechnicalInfo, TrayMenuItem, WindowBackdropPolicyState, WindowInfo, WindowPopupBehaviorState } from './schema-types.js';
+import type { AdvancedConfigItem, AlbumInfo, ArtistInfo, ArtworkAvailableEntry, ArtworkBatchRow, ArtworkFolderImage, ArtworkUrlRow, CloudPathState, ConfigComponentInfo, ConfigDspPreset, ConfigLibraryFilePattern, ConfigOutputDevice, ConfigPreferencesPage, ContainerAttachment, ContainerChapter, ContainerTrack, DiscoveryComponentInfo, DiscoveryContextMenuCommand, DiscoveryContextMenuTreeNode, DiscoveryDspEntryInfo, DiscoveryInputFormatType, DiscoveryMainMenuCommand, DiscoveryMainMenuGroup, DiscoveryOutputDeviceEntry, DiscoveryPreferencePageInfo, DiscoverySearchResult, DiscoveryServiceCounts, DiscoveryUIElementInfo, DspAvailableEntry, DspChainEntry, DspPresetEntry, EvalBatchRow, EvalFieldsBatchRow, JitNativeContextDetail, JitNativeEntry, JitNativeTrack, JitSessionDiscovery, JitSessionOperation, JitSessionSnapshot, KeyboardHotkey, LibraryDirectoryNodeInfo, LibraryRootInfo, LibraryTrack, LibraryTrackPartial, LibraryValueCount, MenuTreeNode, MetadataReadBatchItem, MetadataWriteBatchError, MetadataWriteLock, OutputDevice, OutputEntry, PanelConfig, PcmDecodeState, PcmRuntimeState, PcmStreamState, PlaycountRow, PlaylistColumnDefinition, PlaylistGroupRun, PlaylistInfo, PlaylistTrack, PlaylistTrackPartial, PortInfo, QueueItem, RecentLibraryTrack, ReplayGainTrackInfo, SpectrumDebugSubscription, SpectrumDebugTarget, SystemApiInfo, SystemPluginInfo, Track, TrackTechnicalInfo, TrayMenuItem, WindowBackdropPolicyState, WindowInfo, WindowPopupBehaviorState } from './schema-types.js';
 
 /**
  * Successful response from `artwork.getAvailableArtwork`.
@@ -4234,6 +4234,52 @@ export interface MetadataWriteBatchSuccess {
  * Response from `metadata.writeBatch`: `MetadataWriteBatchSuccess`, or `ApiFailure` when the call failed.
  */
 export type MetadataWriteBatchResponse = MetadataWriteBatchSuccess | ApiFailure;
+
+/**
+ * Successful response from `metadata.writeLocks`.
+ */
+export interface MetadataWriteLocksSuccess {
+    /** Always `true` here; a failed call resolves with `ApiFailure` instead. */
+    success: true;
+    /** Active file locks. */
+    locks: MetadataWriteLock[];
+}
+
+/**
+ * Response from `metadata.writeLocks`: `MetadataWriteLocksSuccess`, or `ApiFailure` when the call failed.
+ */
+export type MetadataWriteLocksResponse = MetadataWriteLocksSuccess | ApiFailure;
+
+/**
+ * Successful response from `metadata.writeStatus`.
+ */
+export interface MetadataWriteStatusSuccess {
+    /** Always `true` here; a failed call resolves with `ApiFailure` instead. */
+    success: true;
+    /** The requested ID. */
+    requestId: number;
+    /** State of the dispatched write or batch. */
+    phase: "pending" | "applied" | "rejected" | "cancelled" | "unknown";
+    /** Host completion code. Present in a terminal phase. */
+    code?: number;
+    /** Host status, as in `metadata:writeComplete`. Present in a terminal phase. */
+    status?: string;
+    /** Path as given. Present for known single writes. */
+    path?: string;
+    /** foobar2000 handle path. Present for known single writes. */
+    handlePath?: string;
+    /** Target subsong. Present for known single writes. */
+    subsong?: number;
+    /** First dispatch time in Unix milliseconds. */
+    dispatchedAt?: number;
+    /** Completion time in Unix milliseconds. Present in a terminal phase. */
+    completedAt?: number;
+}
+
+/**
+ * Response from `metadata.writeStatus`: `MetadataWriteStatusSuccess`, or `ApiFailure` when the call failed.
+ */
+export type MetadataWriteStatusResponse = MetadataWriteStatusSuccess | ApiFailure;
 
 /**
  * Successful response from `misc.exit`.
@@ -8927,6 +8973,8 @@ export interface ApiResponseMap {
     "metadata.removeTag": MetadataRemoveTagResponse;
     "metadata.write": MetadataWriteResponse;
     "metadata.writeBatch": MetadataWriteBatchResponse;
+    "metadata.writeLocks": MetadataWriteLocksResponse;
+    "metadata.writeStatus": MetadataWriteStatusResponse;
     "misc.exit": MiscExitResponse;
     "misc.getComponentPath": MiscGetComponentPathResponse;
     "misc.getFoobarPath": MiscGetFoobarPathResponse;

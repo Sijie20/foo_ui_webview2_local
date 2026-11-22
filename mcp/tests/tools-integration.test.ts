@@ -59,9 +59,9 @@ describe("工具面", () => {
         ]);
     });
 
-    it("共 94 个 action，每个宿主方法只属于一个工具", () => {
+    it("共 96 个 action，每个宿主方法只属于一个工具", () => {
         const all = bridgeTools.flatMap((t) => Object.keys(t.actions));
-        expect(all).toHaveLength(94);
+        expect(all).toHaveLength(96);
         expect(new Set(all).size).toBe(all.length);
     });
 

@@ -1320,6 +1320,21 @@ export interface MetadataWriteBatchError {
     error: string;
 }
 
+export interface MetadataWriteLock {
+    /** Opaque file key, based on filesystem identity or a canonical path. */
+    key: string;
+    /** Path as given by the first entry that reserved this file. */
+    path: string;
+    /** foobar2000 handle path of that entry. */
+    handlePath: string;
+    /** Target subsong of that entry. The lock covers the file. */
+    subsong: number;
+    /** Request that holds the lock. */
+    requestId: number;
+    /** Acquisition time in Unix milliseconds. */
+    since: number;
+}
+
 /**
  * The result of probing one path.
  */

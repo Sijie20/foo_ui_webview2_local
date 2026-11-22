@@ -89,6 +89,8 @@ describe('metadata namespace (§5.6 default logger)', () => {
             'cancelProbe',
             'write',
             'writeBatch',
+            'writeStatus',
+            'writeLocks',
             'embedArtwork',
             'embedArtworkBytes',
             'embedArtworkFromDataUrl',
@@ -99,6 +101,20 @@ describe('metadata namespace (§5.6 default logger)', () => {
         ].sort();
 
         expect(Object.keys(metadata).sort()).toEqual(expectedKeys);
+    });
+
+    it('forwards write status and lock queries and preserves their envelopes', async () => {
+        const native = makeNative();
+        const status = { success: true, requestId: 42, phase: 'unknown' };
+        const locks = { success: true, locks: [] };
+        native.invoke.mockResolvedValueOnce(status).mockResolvedValueOnce(locks);
+        vi.stubGlobal('window', { fb2k: native });
+        const { metadata } = await import('./metadata.js');
+
+        expect(await metadata.writeStatus(42)).toEqual(status);
+        expect(await metadata.writeLocks()).toEqual(locks);
+        expect(native.invoke).toHaveBeenNthCalledWith(1, 'metadata.writeStatus', { requestId: 42 });
+        expect(native.invoke).toHaveBeenNthCalledWith(2, 'metadata.writeLocks', {});
     });
 
     // ── Envelope typing guards ───────────────────────────────────────

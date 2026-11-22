@@ -155,6 +155,18 @@ const result = await fb.metadata.writeBatch([
 ]);
 ```
 
+## writeStatus(requestId)
+
+Signature: `fb.metadata.writeStatus(requestId: number): Promise<MetadataWriteStatusResponse>`
+
+Poll the status of a dispatched tag write or batch using the receipt's `requestId`. See [the write-status contract](../api/metadata.md#metadata-writestatus).
+
+## writeLocks()
+
+Signature: `fb.metadata.writeLocks(): Promise<MetadataWriteLocksResponse>`
+
+List the tag-write locks active across this component's WebViews. See [the file-lock contract](../api/metadata.md#metadata-writelocks).
+
 ## Raw File Read
 
 ### readRaw(path, opts?)

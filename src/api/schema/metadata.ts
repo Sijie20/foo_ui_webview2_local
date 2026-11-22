@@ -71,8 +71,9 @@ export interface Api {
    * request that leaves nothing to write succeeds without dispatching. A WAV file that would hold
    * non-ASCII tag text after the write is refused with `NOT_SUPPORTED` (`details.reason` is
    * `wavInfoNonAscii`) and left untouched, because foobar2000 stores WAV tag text as ASCII in the
-   * RIFF INFO chunk and turns every other character into `?`.
-   * @zh 将针对单个曲目的标签写入请求加入后台队列并立即返回；foobar2000 宿主在后台线程执行物理文件写入，并在操作完成后向所有窗口广播 `metadata:writeComplete` 事件；请求中未包含有效待写标签时直接返回成功且不派发后台写入；目标为 WAV 且写入后标签含非 ASCII 文本时以 `NOT_SUPPORTED` 拒绝（`details.reason` 为 `wavInfoNonAscii`）且不改动文件，因为 foobar2000 在 WAV 的 RIFF INFO 块里只存 ASCII，其余字符一律写成 `?`
+   * RIFF INFO chunk and turns every other character into `?`. A conflicting file lock fails
+   * with `WRITE_LOCKED` and a `holder`.
+   * @zh 将针对单个曲目的标签写入请求加入后台队列并立即返回；foobar2000 宿主在后台线程执行物理文件写入，并在操作完成后向所有窗口广播 `metadata:writeComplete` 事件；无有效待写标签时直接返回成功且不派发；目标为 WAV 且写入后标签含非 ASCII 文本时以 `NOT_SUPPORTED` 拒绝（`details.reason` 为 `wavInfoNonAscii`），因为 WAV 的 RIFF INFO 块里只存 ASCII，其余字符会变成 `?`。文件锁冲突时返回 `WRITE_LOCKED` 和 `holder`
    * @effect destructive
    * @idempotent
    */
@@ -81,15 +82,31 @@ export interface Api {
   /**
    * Queue one `metadata.write` per entry and report how many went through. A dispatched write
    * reports its own outcome later as `metadata:writeComplete`, so a file that does not exist
-   * still counts here. When any entry fails, the call fails with `OPERATION_FAILED` and the
-   * failure carries the same `successCount`, `failCount` and `errors`; the other entries were
-   * queued all the same. The success or partial-failure response and all completion events for
+   * still counts here. The batch reserves all files it will write before it queues any item.
+   * A lock conflict fails the whole batch with `WRITE_LOCKED` and a `busy` list. Other
+   * entry-level failures still return `OPERATION_FAILED` with `successCount`, `failCount` and
+   * `errors` while letting the valid entries queue. The response and all completion events for
    * this batch share one `requestId`.
-   * @zh 批量排入多个曲目的标签写入请求，并报告成功入队的数量；已派发的单项写入在完成后独立广播 `metadata:writeComplete` 事件（不存在的文件在此阶段亦计入入队成功）；若有条目参数非法则整次调用以 `OPERATION_FAILED` 失败（错误详情附带 `successCount`、`failCount` 与 `errors` 列表，其他合法项照常入队）；回执（包括部分失败的错误回执）与本批全部完成事件共用同一个 `requestId`
+   * @zh 批量排入标签写入并报告入队数量；已派发的单项独立广播 `metadata:writeComplete`（不存在的文件也可入队）。批次先占用所有待写文件的锁，任一锁冲突则整批以 `WRITE_LOCKED` 失败并返回 `busy`。其余逐项错误仍以 `OPERATION_FAILED` 返回 `successCount`、`failCount` 和 `errors`，合法项照常入队。回执与本批所有完成事件共用同一个 `requestId`
    * @effect destructive
    * @idempotent
    */
   writeBatch(params: WriteBatchParams): WriteBatchResult;
+
+  /**
+   * Poll a dispatched tag write by its process-wide request ID. Missing, expired and evicted
+   * entries return `unknown` with `success: true`.
+   * @zh 按进程内请求编号轮询已派发的标签写入。找不到、已过期或被淘汰的记录返回 `success: true` 和 `unknown`
+   * @effect read
+   */
+  writeStatus(params: WriteStatusParams): WriteStatusResult;
+
+  /**
+   * List currently held tag-write locks shared by this component's windows.
+   * @zh 列出组件各窗口共享的当前标签写入锁
+   * @effect read
+   */
+  writeLocks(): WriteLocksResult;
 
   /**
    * Write a picture into a track's tags, into an image file next to it, or both. With one
@@ -115,7 +132,8 @@ export interface Api {
    * Queue the removal of tags from one track and return at once. The outcome arrives as
    * `metadata:writeComplete` with `operation: "removeTag"`, broadcast to every window. A WAV file
    * that would hold non-ASCII tag text after the removal is refused as in `metadata.write`.
-   * @zh 将针对单个曲目的标签删除请求加入后台队列并立即返回；操作完成后向所有窗口广播 `operation: "removeTag"` 的 `metadata:writeComplete` 事件；目标为 WAV 且删除后标签仍含非 ASCII 文本时与 `metadata.write` 一样被拒绝
+   * A conflicting file lock fails with `WRITE_LOCKED` and a `holder`.
+   * @zh 将针对单个曲目的标签删除请求加入后台队列并立即返回；操作完成后向所有窗口广播 `operation: "removeTag"` 的 `metadata:writeComplete` 事件；目标为 WAV 且删除后标签仍含非 ASCII 文本时与 `metadata.write` 一样被拒绝。文件锁冲突时返回 `WRITE_LOCKED` 和 `holder`
    */
   removeTag(params: RemoveTagParams): RemoveTagResult;
 
@@ -783,6 +801,88 @@ interface MetadataWriteBatchError {
    * @zh 失败原因说明
    */
   error: string;
+}
+
+// ---- writeStatus / writeLocks ----
+
+interface WriteStatusParams {
+  /** Process-wide request ID from a tag-write receipt.
+   * @zh 标签写入回执中的进程内请求编号
+   */
+  requestId: Int;
+}
+
+interface WriteStatusResult {
+  /** The requested ID.
+   * @zh 查询的请求编号
+   */
+  requestId: Int;
+  /** State of the dispatched write or batch.
+   * @zh 已派发写入或批次的状态
+   */
+  phase: 'pending' | 'applied' | 'rejected' | 'cancelled' | 'unknown';
+  /** Host completion code. Present in a terminal phase.
+   * @zh 宿主完成码，终态时返回
+   */
+  code?: Int;
+  /** Host status, as in `metadata:writeComplete`. Present in a terminal phase.
+   * @zh 宿主完成状态，与 `metadata:writeComplete` 一致，终态时返回
+   */
+  status?: string;
+  /** Path as given. Present for known single writes.
+   * @zh 请求传入的原样路径，已知的单项写入才返回
+   */
+  path?: string;
+  /** foobar2000 handle path. Present for known single writes.
+   * @zh foobar2000 句柄路径，已知的单项写入才返回
+   */
+  handlePath?: string;
+  /** Target subsong. Present for known single writes.
+   * @zh 目标子曲目，已知的单项写入才返回
+   */
+  subsong?: Int;
+  /** First dispatch time in Unix milliseconds.
+   * @zh 首次派发时间，Unix 毫秒
+   */
+  dispatchedAt?: number;
+  /** Completion time in Unix milliseconds. Present in a terminal phase.
+   * @zh 完成时间，Unix 毫秒，终态时返回
+   */
+  completedAt?: number;
+}
+
+interface WriteLocksResult {
+  /** Active file locks.
+   * @zh 当前文件锁列表
+   */
+  locks: MetadataWriteLock[];
+}
+
+interface MetadataWriteLock {
+  /** Opaque file key, based on filesystem identity or a canonical path.
+   * @zh 不透明文件键，基于文件系统身份或规范路径
+   */
+  key: string;
+  /** Path as given by the first entry that reserved this file.
+   * @zh 本次占锁的首个条目传入的原样路径
+   */
+  path: string;
+  /** foobar2000 handle path of that entry.
+   * @zh 该条目的 foobar2000 句柄路径
+   */
+  handlePath: string;
+  /** Target subsong of that entry. The lock covers the file.
+   * @zh 该条目的目标子曲目，锁覆盖整个文件
+   */
+  subsong: Int;
+  /** Request that holds the lock.
+   * @zh 持锁请求编号
+   */
+  requestId: Int;
+  /** Acquisition time in Unix milliseconds.
+   * @zh 占锁时间，Unix 毫秒
+   */
+  since: number;
 }
 
 // ---- embedArtwork ----

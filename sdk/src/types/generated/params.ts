@@ -2851,7 +2851,7 @@ export interface MetadataRemoveFieldParams {
 
 /**
  * Parameters for `metadata.removeTag`.
- * Queue the removal of tags from one track and return at once. The outcome arrives as `metadata:writeComplete` with `operation: "removeTag"`, broadcast to every window. A WAV file that would hold non-ASCII tag text after the removal is refused as in `metadata.write`.
+ * Queue the removal of tags from one track and return at once. The outcome arrives as `metadata:writeComplete` with `operation: "removeTag"`, broadcast to every window. A WAV file that would hold non-ASCII tag text after the removal is refused as in `metadata.write`. A conflicting file lock fails with `WRITE_LOCKED` and a `holder`.
  */
 export interface MetadataRemoveTagParams {
     /** Track path; a `|subsong:N` suffix or a trailing `#N` selects a subsong. */
@@ -2867,7 +2867,7 @@ export interface MetadataRemoveTagParams {
 
 /**
  * Parameters for `metadata.write`.
- * Queue a tag write to one track and return at once. foobar2000 writes the file in the background and reports the outcome as `metadata:writeComplete`, broadcast to every window. A request that leaves nothing to write succeeds without dispatching. A WAV file that would hold non-ASCII tag text after the write is refused with `NOT_SUPPORTED` (`details.reason` is `wavInfoNonAscii`) and left untouched, because foobar2000 stores WAV tag text as ASCII in the RIFF INFO chunk and turns every other character into `?`.
+ * Queue a tag write to one track and return at once. foobar2000 writes the file in the background and reports the outcome as `metadata:writeComplete`, broadcast to every window. A request that leaves nothing to write succeeds without dispatching. A WAV file that would hold non-ASCII tag text after the write is refused with `NOT_SUPPORTED` (`details.reason` is `wavInfoNonAscii`) and left untouched, because foobar2000 stores WAV tag text as ASCII in the RIFF INFO chunk and turns every other character into `?`. A conflicting file lock fails with `WRITE_LOCKED` and a `holder`.
  */
 export interface MetadataWriteParams {
     /** Track path; a `|subsong:N` suffix or a trailing `#N` selects a subsong. */
@@ -2883,11 +2883,26 @@ export interface MetadataWriteParams {
 
 /**
  * Parameters for `metadata.writeBatch`.
- * Queue one `metadata.write` per entry and report how many went through. A dispatched write reports its own outcome later as `metadata:writeComplete`, so a file that does not exist still counts here. When any entry fails, the call fails with `OPERATION_FAILED` and the failure carries the same `successCount`, `failCount` and `errors`; the other entries were queued all the same. The success or partial-failure response and all completion events for this batch share one `requestId`.
+ * Queue one `metadata.write` per entry and report how many went through. A dispatched write reports its own outcome later as `metadata:writeComplete`, so a file that does not exist still counts here. The batch reserves all files it will write before it queues any item. A lock conflict fails the whole batch with `WRITE_LOCKED` and a `busy` list. Other entry-level failures still return `OPERATION_FAILED` with `successCount`, `failCount` and `errors` while letting the valid entries queue. The response and all completion events for this batch share one `requestId`.
  */
 export interface MetadataWriteBatchParams {
     /** Writes to queue, one per entry, in this order. An entry that is not an object, holds a member other than `path`, `tags` and `cueIndex`, or has no string `path` fails the call with `INVALID_PARAMS`. Every path is checked before anything starts; one refused path, an empty string included, fails the whole call with `PERMISSION_DENIED`. An empty list is an empty success. */
     items: MetadataWriteBatchItem[];
+}
+
+/**
+ * Parameters for `metadata.writeLocks`.
+ * List currently held tag-write locks shared by this component's windows.
+ */
+export type MetadataWriteLocksParams = Record<string, never>;
+
+/**
+ * Parameters for `metadata.writeStatus`.
+ * Poll a dispatched tag write by its process-wide request ID. Missing, expired and evicted entries return `unknown` with `success: true`.
+ */
+export interface MetadataWriteStatusParams {
+    /** Process-wide request ID from a tag-write receipt. */
+    requestId: number;
 }
 
 /**
@@ -6041,6 +6056,8 @@ export interface ApiParamsMap {
     "metadata.removeTag": MetadataRemoveTagParams;
     "metadata.write": MetadataWriteParams;
     "metadata.writeBatch": MetadataWriteBatchParams;
+    "metadata.writeLocks": MetadataWriteLocksParams;
+    "metadata.writeStatus": MetadataWriteStatusParams;
     "misc.exit": MiscExitParams;
     "misc.getComponentPath": MiscGetComponentPathParams;
     "misc.getFoobarPath": MiscGetFoobarPathParams;

@@ -26,14 +26,18 @@
 #include "utils/SubsongUtils.h"
 #include <foobar2000/SDK/album_art.h>
 #include <foobar2000/SDK/metadb_index.h>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <format>
+#include <map>
 #include <memory>
+#include <optional>
 #include <random>
 #include <set>
+#include <span>
 #include <type_traits>
 #include <variant>
 #include <vector>
@@ -429,6 +433,42 @@ static SubsongParseResult ParseSubsongIndex(const std::string &path,
   }
 }
 
+struct FileIdentity {
+  std::string volumeSerial;
+  std::string fileId;
+  const char *errorMessage = nullptr;
+  DWORD win32Error = ERROR_SUCCESS;
+  bool notFound = false;
+};
+
+static FileIdentity ReadFileIdentity(const std::wstring &nativePath) {
+  FileIdentity result;
+  wil::unique_hfile file(::CreateFileW(nativePath.c_str(), FILE_READ_ATTRIBUTES,
+                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!file) {
+    result.win32Error = ::GetLastError();
+    result.errorMessage = "Failed to open media file";
+    result.notFound = result.win32Error == ERROR_FILE_NOT_FOUND ||
+                      result.win32Error == ERROR_PATH_NOT_FOUND;
+    return result;
+  }
+
+  FILE_ID_INFO info{};
+  if (!::GetFileInformationByHandleEx(file.get(), FileIdInfo, &info, sizeof(info))) {
+    result.win32Error = ::GetLastError();
+    result.errorMessage = "Failed to read file identity";
+    return result;
+  }
+
+  result.volumeSerial = std::format("{:016X}", info.VolumeSerialNumber);
+  result.fileId.reserve(32);
+  for (const auto byte : info.FileId.Identifier) {
+    result.fileId += std::format("{:02X}", static_cast<unsigned>(byte));
+  }
+  return result;
+}
+
 api::Result<md::IdentityResult> MetadataIdentity(const md::IdentityParams &p) {
   try {
     // Strip the path suffix independently so cueIndex can override it without changing the file.
@@ -450,23 +490,11 @@ api::Result<md::IdentityResult> MetadataIdentity(const md::IdentityParams &p) {
       return api::Fail(WideToUtf8(pathError), ApiErrorCode::PERMISSION_DENIED, {{"path", p.path}});
     }
 
-    FILE_ID_INFO info{};
-    {
-      const auto widePath = Utf8ToWide(nativePath);
-      wil::unique_hfile file(::CreateFileW(widePath.c_str(), FILE_READ_ATTRIBUTES,
-                                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-      if (!file) {
-        const auto error = ::GetLastError();
-        const auto code = (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
-                              ? ApiErrorCode::NOT_FOUND : ApiErrorCode::OPERATION_FAILED;
-        return api::Fail("Failed to open media file", code, {{"path", p.path}, {"win32Error", error}});
-      }
-      if (!::GetFileInformationByHandleEx(file.get(), FileIdInfo, &info, sizeof(info))) {
-        const auto error = ::GetLastError();
-        return api::Fail("Failed to read file identity", ApiErrorCode::OPERATION_FAILED,
-                         {{"path", p.path}, {"win32Error", error}});
-      }
+    auto identity = ReadFileIdentity(Utf8ToWide(nativePath));
+    if (identity.errorMessage) {
+      const auto code = identity.notFound ? ApiErrorCode::NOT_FOUND : ApiErrorCode::OPERATION_FAILED;
+      return api::Fail(identity.errorMessage, code,
+                       {{"path", p.path}, {"win32Error", identity.win32Error}});
     }
 
     pfc::string8 canonical;
@@ -482,11 +510,8 @@ api::Result<md::IdentityResult> MetadataIdentity(const md::IdentityParams &p) {
     result.canonicalPath = canonical.c_str();
     result.handlePath = handle->get_path();
     result.subsong = subsong;
-    result.volumeSerial = std::format("{:016X}", info.VolumeSerialNumber);
-    result.fileId.reserve(32);
-    for (const auto byte : info.FileId.Identifier) {
-      result.fileId += std::format("{:02X}", static_cast<unsigned>(byte));
-    }
+    result.volumeSerial = std::move(identity.volumeSerial);
+    result.fileId = std::move(identity.fileId);
     return result;
   } catch (const std::exception &e) {
     return api::Fail(e.what(), ApiErrorCode::OPERATION_FAILED, {{"path", p.path}});
@@ -743,6 +768,271 @@ static std::int64_t NextWriteRequestId() {
   return static_cast<std::int64_t>(s_writeRequestId.fetch_add(1, std::memory_order_relaxed) + 1);
 }
 
+struct WriteTarget {
+  std::string path;
+  std::string handlePath;
+  int subsong;
+  std::string key;
+  std::string canonicalKey;
+};
+
+static WriteTarget MakeWriteTarget(const std::string &path, const metadb_handle_ptr &handle,
+                                  const char *canonicalPath, int subsong) {
+  WriteTarget target{path, handle->get_path(), subsong, {}, {}};
+  std::string nativePath;
+  if (SubsongUtils::TryResolveNativeMediaPath(canonicalPath, nativePath)) {
+    auto widePath = Utf8ToWide(nativePath);
+    const auto identity = ReadFileIdentity(widePath);
+    if (!identity.errorMessage) {
+      target.key = "id:" + identity.volumeSerial + ":" + identity.fileId;
+    }
+    widePath = std::filesystem::path(widePath).lexically_normal().make_preferred().native();
+    ::CharLowerBuffW(widePath.data(), static_cast<DWORD>(widePath.size()));
+    target.canonicalKey = "path:" + WideToUtf8(widePath);
+  } else {
+    target.canonicalKey = std::string("path:") + canonicalPath;
+  }
+  if (target.key.empty()) {
+    target.key = target.canonicalKey;
+  }
+  return target;
+}
+
+static const char *WriteCompletionStatus(unsigned code) {
+  return code == 0 ? "success" : code == 1 ? "aborted" : "error";
+}
+
+static double WriteTimestamp() {
+  return static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::system_clock::now().time_since_epoch()).count());
+}
+
+// Bridge handlers, update_info_async completion notifications and this timer all
+// run on foobar2000's main thread. Keep one registry for all WebViews.
+class WriteRegistry {
+public:
+  json Begin(std::int64_t requestId, std::span<const WriteTarget *const> targets,
+             bool batch) {
+    ExpireLocks();
+    json busy = json::array();
+    for (const auto *target : targets) {
+      const auto *held = FindLock(m_files, target->key);
+      if (!held) {
+        // Also cover an identity query that starts/stops succeeding at a path,
+        // or a tag writer replacing the file at that path before its callback.
+        held = FindLock(m_paths, target->canonicalKey);
+      }
+      if (held) {
+        const auto &holder = held->holder;
+        busy.push_back({{"path", target->path}, {"subsong", target->subsong},
+                        {"holder", {{"requestId", holder.requestId}, {"path", holder.path},
+                                    {"since", holder.since}, {"subsong", holder.subsong}}}});
+      }
+    }
+    if (!busy.empty() || targets.empty()) {
+      return busy;
+    }
+
+    Locks files, paths;
+    const auto began = Clock::now();
+    const auto since = WriteTimestamp();
+    for (const auto *target : targets) {
+      md::MetadataWriteLock holder;
+      holder.key = target->key;
+      holder.path = target->path;
+      holder.handlePath = target->handlePath;
+      holder.subsong = target->subsong;
+      holder.requestId = requestId;
+      holder.since = since;
+      Reserve(files, target->key, holder, began);
+      Reserve(paths, target->canonicalKey, holder, began);
+    }
+
+    HistoryEntry entry;
+    entry.requestId = requestId;
+    entry.began = began;
+    entry.dispatchedAt = since;
+    entry.remaining = targets.size();
+    if (!batch) {
+      entry.path = targets.front()->path;
+      entry.handlePath = targets.front()->handlePath;
+      entry.subsong = targets.front()->subsong;
+    }
+    m_history[m_next] = std::move(entry);
+    m_next = (m_next + 1) % m_history.size();
+
+    // All clashes were checked and both maps' nodes were allocated locally.
+    m_files.merge(files);
+    m_paths.merge(paths);
+    if (!m_timer) {
+      m_timer = ::SetTimer(nullptr, 0, 1000, &OnTimer);
+    }
+    return busy;
+  }
+
+  void Finish(const WriteTarget &target, std::int64_t requestId,
+              std::optional<unsigned> code) noexcept {
+    Release(m_files, target.key, requestId);
+    Release(m_paths, target.canonicalKey, requestId);
+    if (m_files.empty()) {
+      StopTimer();
+    }
+
+    auto *entry = FindStatus(requestId);
+    if (!entry) {
+      return;
+    }
+    if (code) {
+      entry->completedAt = WriteTimestamp();
+      if (!entry->code || CompletionRank(*code) > CompletionRank(*entry->code)) {
+        entry->code = code;
+      }
+    }
+    if (--entry->remaining == 0 && !entry->code) {
+      // Every dispatch threw before producing a callback.
+      *entry = {};
+    }
+  }
+
+  md::WriteStatusResult Status(std::int64_t requestId) {
+    md::WriteStatusResult result;
+    result.requestId = requestId;
+    const auto *entry = FindStatus(requestId);
+    if (!entry) {
+      result.phase = "unknown";
+      return result;
+    }
+    result.phase = "pending";
+    result.path = entry->path;
+    result.handlePath = entry->handlePath;
+    result.subsong = entry->subsong;
+    result.dispatchedAt = entry->dispatchedAt;
+    if (entry->remaining == 0) {
+      const auto code = *entry->code;
+      result.phase = code == 0 ? "applied" : code == 1 ? "cancelled" : "rejected";
+      result.code = code;
+      result.status = WriteCompletionStatus(code);
+      result.completedAt = entry->completedAt;
+    }
+    return result;
+  }
+
+  md::WriteLocksResult List() {
+    ExpireLocks();
+    md::WriteLocksResult result;
+    result.locks.reserve(m_files.size());
+    for (const auto &[key, active] : m_files) {
+      result.locks.push_back(active.holder);
+    }
+    return result;
+  }
+
+  void StopTimer() noexcept {
+    if (m_timer) {
+      ::KillTimer(nullptr, m_timer);
+      m_timer = 0;
+    }
+  }
+
+private:
+  using Clock = std::chrono::steady_clock;
+  static constexpr auto kLockLifetime = std::chrono::seconds(120);
+  static constexpr auto kHistoryLifetime = std::chrono::minutes(15);
+
+  struct Lock {
+    md::MetadataWriteLock holder;
+    Clock::time_point expires;
+    size_t remaining;
+  };
+  using Locks = std::map<std::string, Lock>;
+
+  struct HistoryEntry {
+    std::int64_t requestId = 0;
+    Clock::time_point began;
+    double dispatchedAt = 0;
+    size_t remaining = 0;
+    std::optional<std::string> path;
+    std::optional<std::string> handlePath;
+    std::optional<std::int64_t> subsong;
+    std::optional<unsigned> code;
+    std::optional<double> completedAt;
+  };
+
+  static int CompletionRank(unsigned code) {
+    return code > 1 ? 2 : static_cast<int>(code);
+  }
+
+  static const Lock *FindLock(const Locks &locks, const std::string &key) {
+    const auto it = locks.find(key);
+    return it == locks.end() ? nullptr : &it->second;
+  }
+
+  static void Reserve(Locks &locks, const std::string &key,
+                      const md::MetadataWriteLock &holder, Clock::time_point began) {
+    auto [it, inserted] = locks.try_emplace(key);
+    if (inserted) {
+      it->second = {holder, began + kLockLifetime, 0};
+    }
+    ++it->second.remaining;
+  }
+
+  static void Release(Locks &locks, const std::string &key, std::int64_t requestId) {
+    const auto it = locks.find(key);
+    // A late completion may arrive after this key has been reserved again.
+    if (it != locks.end() && it->second.holder.requestId == requestId &&
+        --it->second.remaining == 0) {
+      locks.erase(it);
+    }
+  }
+
+  HistoryEntry *FindStatus(std::int64_t requestId) {
+    if (requestId == 0) {
+      return nullptr;
+    }
+    const auto now = Clock::now();
+    for (auto &entry : m_history) {
+      if (entry.requestId == requestId && now - entry.began < kHistoryLifetime) {
+        return &entry;
+      }
+    }
+    return nullptr;
+  }
+
+  void ExpireLocks() {
+    const auto now = Clock::now();
+    const auto expired = [now](const auto &pair) { return pair.second.expires <= now; };
+    std::erase_if(m_files, expired);
+    std::erase_if(m_paths, expired);
+    if (m_files.empty()) {
+      StopTimer();
+    }
+  }
+
+  static void CALLBACK OnTimer(HWND, UINT, UINT_PTR id, DWORD);
+
+  Locks m_files;
+  Locks m_paths;
+  std::array<HistoryEntry, 512> m_history{};
+  size_t m_next = 0;
+  UINT_PTR m_timer = 0;
+};
+
+static WriteRegistry s_writeRegistry;
+
+void CALLBACK WriteRegistry::OnTimer(HWND, UINT, UINT_PTR id, DWORD) {
+  if (s_writeRegistry.m_timer == id) {
+    s_writeRegistry.ExpireLocks();
+  }
+}
+
+api::Result<md::WriteStatusResult> MetadataWriteStatus(const md::WriteStatusParams &p) {
+  return s_writeRegistry.Status(p.requestId);
+}
+
+api::Result<md::WriteLocksResult> MetadataWriteLocks(const md::WriteLocksParams &) {
+  return s_writeRegistry.List();
+}
+
 // Async completion_notify wrapper (revised after crash analysis)
 //
 // DESIGN: We CANNOT block or pump messages on the main thread because:
@@ -754,50 +1044,105 @@ static std::int64_t NextWriteRequestId() {
 // so JS can observe the outcome.
 class AsyncWriteNotify : public completion_notify {
 public:
-  AsyncWriteNotify(std::string path, int subsong, std::string operation,
-                   std::int64_t requestId, std::string handlePath)
-      : m_path(std::move(path)), m_subsong(subsong),
-        m_operation(std::move(operation)), m_requestId(requestId),
-        m_handlePath(std::move(handlePath)) {}
+  AsyncWriteNotify(const WriteTarget &target, const char *operation, std::int64_t requestId)
+      : m_target(target), m_operation(operation), m_requestId(requestId) {}
 
-  void on_completion(unsigned code) override {
-    const char* status = (code == 0) ? "success" :
-                         (code == 1) ? "aborted" : "error";
+  void on_completion(unsigned code) noexcept override {
+    if (!Finish(code)) {
+      return;
+    }
+    const char *status = WriteCompletionStatus(code);
 
-    console::printf("metadata.%s: completion code=%u (%s) path=%s subsong=%d",
-                    m_operation.c_str(), code, status,
-                    m_path.c_str(), m_subsong);
-
-    // Fire bridge event so JS can react
     try {
+      console::printf("metadata.%s: completion code=%u (%s) path=%s subsong=%d",
+                      m_operation, code, status, m_target.path.c_str(), m_target.subsong);
       md::WriteCompletePayload payload;
       payload.operation = m_operation;
-      payload.path = m_path;
-      payload.subsong = m_subsong;
+      payload.path = m_target.path;
+      payload.subsong = m_target.subsong;
       payload.code = code;
       payload.success = code == 0;
       payload.status = status;
       payload.requestId = m_requestId;
-      payload.handlePath = m_handlePath;
+      payload.handlePath = m_target.handlePath;
       api::emit::Broadcast<md::events::WriteComplete>(payload);
     } catch (...) {
       // Best-effort event broadcast; don't crash on failure
     }
   }
 
+  bool Finish(std::optional<unsigned> code) noexcept {
+    if (m_finished) {
+      return false;
+    }
+    m_finished = true;
+    s_writeRegistry.Finish(m_target, m_requestId, code);
+    return true;
+  }
+
 private:
-  std::string m_path;
-  int m_subsong;
-  std::string m_operation;
+  WriteTarget m_target;
+  const char *m_operation;
   std::int64_t m_requestId;
-  std::string m_handlePath;
+  bool m_finished = false;
 };
 
-// All of metadata.write. The handler, every writeBatch entry, the rating.set
-// tag fallback and the embedded lyrics target (through MetadataWriteTags) run
-// it, so the four report success and failure the same way.
-static std::variant<md::WriteResult, api::Failure> WriteTagsCore(
-    const md::WriteParams &p, std::int64_t requestId = NextWriteRequestId()) {
+struct PendingWrite {
+  metadb_handle_ptr handle;
+  service_ptr_t<file_info_filter> filter;
+  WriteTarget target;
+};
+
+// The caller already reserved the target and inserted the pending record.
+static std::optional<api::Failure> DispatchWrite(const PendingWrite &write,
+                                                 std::int64_t requestId,
+                                                 const char *operation) {
+  service_ptr_t<AsyncWriteNotify> notify;
+  const auto dispatchFailed = [&] {
+    if (notify.is_valid()) {
+      notify->Finish(std::nullopt);
+    } else {
+      s_writeRegistry.Finish(write.target, requestId, std::nullopt);
+    }
+  };
+  try {
+    metadb_handle_list handles;
+    handles.add_item(write.handle);
+    notify = fb2k::service_new<AsyncWriteNotify>(write.target, operation, requestId);
+    metadb_io_v2::get()->update_info_async(handles, write.filter, core_api::get_main_window(),
+                                         metadb_io_v2::op_flag_no_errors |
+                                             metadb_io_v2::op_flag_delay_ui |
+                                             metadb_io_v2::op_flag_silent,
+                                         notify);
+  } catch (const std::exception &e) {
+    dispatchFailed();
+    return api::Fail(e.what(), ApiErrorCode::OPERATION_FAILED);
+  } catch (...) {
+    dispatchFailed();
+    return api::Fail("Unknown error", ApiErrorCode::OPERATION_FAILED);
+  }
+  return std::nullopt;
+}
+
+static std::optional<api::Failure> DispatchSingleWrite(const PendingWrite &write,
+                                                       std::int64_t requestId,
+                                                       const char *operation) {
+  const std::array<const WriteTarget *, 1> targets{&write.target};
+  auto busy = s_writeRegistry.Begin(requestId, targets, false);
+  if (!busy.empty()) {
+    return api::Fail("Metadata file is locked for writing", ApiErrorCode::WRITE_LOCKED,
+                     {{"holder", std::move(busy.front().at("holder"))}});
+  }
+  return DispatchWrite(write, requestId, operation);
+}
+
+struct PreparedTagWrite {
+  md::WriteResult receipt;
+  std::optional<PendingWrite> pending;
+};
+using WritePreparation = std::variant<PreparedTagWrite, api::Failure>;
+
+static WritePreparation PrepareTagWrite(const md::WriteParams &p, std::int64_t requestId) {
   const std::string &path = p.path;
 
   try {
@@ -849,7 +1194,7 @@ static std::variant<md::WriteResult, api::Failure> WriteTagsCore(
       nothing.path = path;
       nothing.note = "No tags to update";
       nothing.requestId = requestId;
-      return nothing;
+      return PreparedTagWrite{std::move(nothing), std::nullopt};
     }
 
     // Create filter and handle list
@@ -862,48 +1207,45 @@ static std::variant<md::WriteResult, api::Failure> WriteTagsCore(
       return std::move(*refusal);
     }
 
-    metadb_handle_list handles;
-    handles.add_item(handle);
-
-    console::printf("metadata.write: Calling update_info_async (%u set, %u remove)",
-                    (unsigned)tagsToSet.size(), (unsigned)tagsToRemove.size());
-
-    // Async completion with event notification
-    // Cannot block main thread (deadlock) or pump messages (reentrant crash).
-    // Instead: dispatch + notify JS via metadata:writeComplete event.
-    std::string handlePath = handle->get_path();
-    service_ptr_t<AsyncWriteNotify> notify = fb2k::service_new<AsyncWriteNotify>(
-        path, parsed.subsongIndex, "write", requestId, handlePath);
-
-    auto io = metadb_io_v2::get();
-    // 静默写入：op_flag_silent (fb2k 2.0+) 完全抑制 UI；
-    // op_flag_delay_ui (fb2k 1.x fallback) 让短操作不弹进度对话框；
-    // op_flag_no_errors 抑制错误对话框。
-    io->update_info_async(handles, filter, core_api::get_main_window(),
-                          metadb_io_v2::op_flag_no_errors |
-                              metadb_io_v2::op_flag_delay_ui |
-                              metadb_io_v2::op_flag_silent,
-                          notify);
-
-    console::printf("metadata.write: update_info_async dispatched");
-
+    auto target = MakeWriteTarget(path, handle, canonicalPath.c_str(), parsed.subsongIndex);
     md::WriteResult result;
     result.path = path;
     result.dispatched = true;
-    result.handlePath = std::move(handlePath);
+    result.handlePath = target.handlePath;
     result.subsong = parsed.subsongIndex;
     result.tagsApplied = std::move(appliedTags);
     result.tagsSet = static_cast<std::int64_t>(tagsToSet.size());
     result.tagsRemoved = static_cast<std::int64_t>(tagsToRemove.size());
     result.note = "Write dispatched. Listen for metadata:writeComplete event for final result.";
     result.requestId = requestId;
-    return result;
+    return PreparedTagWrite{std::move(result),
+                            PendingWrite{std::move(handle), std::move(filter), std::move(target)}};
   } catch (const std::exception &e) {
     console::printf("metadata.write: Exception: %s", e.what());
     return api::Fail(e.what(), ApiErrorCode::OPERATION_FAILED);
   } catch (...) {
     console::printf("metadata.write: Unknown exception");
     return api::Fail("Unknown error", ApiErrorCode::OPERATION_FAILED);
+  }
+}
+
+// The rating tag fallback and embedded lyrics target share the single-write path.
+static std::variant<md::WriteResult, api::Failure> WriteTagsCore(const md::WriteParams &p) {
+  const auto requestId = NextWriteRequestId();
+  auto prepared = PrepareTagWrite(p, requestId);
+  if (auto *failure = std::get_if<api::Failure>(&prepared)) {
+    return std::move(*failure);
+  }
+  auto &write = std::get<PreparedTagWrite>(prepared);
+  try {
+    if (write.pending) {
+      if (auto failure = DispatchSingleWrite(*write.pending, requestId, "write")) {
+        return std::move(*failure);
+      }
+    }
+    return std::move(write.receipt);
+  } catch (const std::exception &e) {
+    return api::Fail(e.what(), ApiErrorCode::OPERATION_FAILED);
   }
 }
 
@@ -916,34 +1258,57 @@ api::Result<md::WriteResult> MetadataWrite(const md::WriteParams &p) {
 //==========================================================================
 api::Result<md::WriteBatchResult> MetadataWriteBatch(const md::WriteBatchParams &p) {
   const auto requestId = NextWriteRequestId();
-  std::int64_t successCount = 0;
-  std::vector<md::MetadataWriteBatchError> errors;
+  std::vector<WritePreparation> prepared;
+  std::vector<const WriteTarget *> targets;
+  prepared.reserve(p.items.size());
+  targets.reserve(p.items.size());
 
   for (const md::MetadataWriteBatchItem &item : p.items) {
     // tags is declared as any JSON so that a missing or non-object value is
     // this entry's own error instead of refusing the whole batch.
-    std::optional<std::string> error;
     if (!item.tags || !item.tags->is_object()) {
-      error = "Missing tags";
-    } else {
-      md::WriteParams single;
-      single.path = item.path;
-      single.tags = item.tags->get<std::map<std::string, json>>();
-      single.cueIndex = item.cueIndex;
-      const auto written = WriteTagsCore(single, requestId);
-      if (const auto *failure = std::get_if<api::Failure>(&written)) {
-        error = failure->error;
-      }
-    }
-
-    if (!error) {
-      successCount++;
+      prepared.emplace_back(api::Fail("Missing tags", ApiErrorCode::INVALID_PARAMS));
       continue;
     }
-    md::MetadataWriteBatchError failed;
-    failed.path = item.path;
-    failed.error = std::move(*error);
-    errors.push_back(std::move(failed));
+    md::WriteParams single;
+    single.path = item.path;
+    single.tags = item.tags->get<std::map<std::string, json>>();
+    single.cueIndex = item.cueIndex;
+    auto &outcome = prepared.emplace_back(PrepareTagWrite(single, requestId));
+    if (const auto *write = std::get_if<PreparedTagWrite>(&outcome); write && write->pending) {
+      targets.push_back(&write->pending->target);
+    }
+  }
+
+  auto busy = s_writeRegistry.Begin(requestId, targets, true);
+  if (!busy.empty()) {
+    return api::Fail("One or more metadata files are locked for writing", ApiErrorCode::WRITE_LOCKED,
+                     {{"requestId", requestId}, {"busy", std::move(busy)}});
+  }
+
+  size_t nextTarget = 0;
+  const auto releaseUndispatched = wil::scope_exit([&] {
+    for (; nextTarget < targets.size(); ++nextTarget) {
+      s_writeRegistry.Finish(*targets[nextTarget], requestId, std::nullopt);
+    }
+  });
+  std::int64_t successCount = 0;
+  std::vector<md::MetadataWriteBatchError> errors;
+  for (size_t i = 0; i < prepared.size(); ++i) {
+    auto &outcome = prepared[i];
+    if (auto *failure = std::get_if<api::Failure>(&outcome)) {
+      errors.push_back({p.items[i].path, std::move(failure->error)});
+    } else {
+      const auto &write = std::get<PreparedTagWrite>(outcome);
+      if (write.pending) {
+        ++nextTarget;
+        if (auto failure = DispatchWrite(*write.pending, requestId, "write")) {
+          errors.push_back({p.items[i].path, std::move(failure->error)});
+          continue;
+        }
+      }
+      ++successCount;
+    }
   }
 
   const auto failCount = static_cast<std::int64_t>(errors.size());
@@ -1194,27 +1559,15 @@ api::Result<R> RemoveTags(const std::string &path, const std::vector<std::string
       return std::move(*refusal);
     }
 
-    metadb_handle_list handles;
-    handles.add_item(handle);
-
-    // Async completion with event notification
-    service_ptr_t<AsyncWriteNotify> notify = fb2k::service_new<AsyncWriteNotify>(
-        path, parsed.subsongIndex, "removeTag", result.requestId, handle->get_path());
-
-    auto io = metadb_io_v2::get();
-    // 静默：在原有 delay_ui 基础上叠加 silent (fb2k 2.0+ 完全抑制 UI)。
-    io->update_info_async(handles, filter, core_api::get_main_window(),
-                          metadb_io_v2::op_flag_delay_ui |
-                              metadb_io_v2::op_flag_no_errors |
-                              metadb_io_v2::op_flag_silent,
-                          notify);
-
-    console::printf("metadata.removeTag: update_info_async dispatched");
-
+    auto target = MakeWriteTarget(path, handle, canonicalPath.c_str(), parsed.subsongIndex);
+    const PendingWrite write{std::move(handle), std::move(filter), std::move(target)};
     result.dispatched = true;
     result.subsong = parsed.subsongIndex;
     result.removedCount = static_cast<std::int64_t>(result.removedTags.size());
     result.note = "Remove dispatched. Listen for metadata:writeComplete event for final result.";
+    if (auto failure = DispatchSingleWrite(write, result.requestId, "removeTag")) {
+      return std::move(*failure);
+    }
     return result;
   } catch (const std::exception &e) {
     return api::Fail(e.what(), ApiErrorCode::OPERATION_FAILED);
@@ -2188,7 +2541,7 @@ api::Result<md::CancelProbeResult> MetadataCancelProbe(const md::CancelProbePara
 }
 
 //==========================================================================
-// 退出时取消所有未完成探测
+// 退出时停止写锁定时器并取消所有未完成探测
 //==========================================================================
 //
 // 挂 initquit::on_quit 而不是 background_service::Shutdown()：后者开头被
@@ -2206,9 +2559,10 @@ api::Result<md::CancelProbeResult> MetadataCancelProbe(const md::CancelProbePara
 // CancelAll 注释）。取消也不是硬中断：worker 每条之间查一次 token，所以退出
 // 延迟收敛到「当前这一条读完」，而不是整个剩余队列。
 // 实测 10000 条：退出前不取消 5188ms，退出前先取消 107ms，空闲基线 175ms。
-class ProbeShutdownInitQuit : public initquit {
+class MetadataShutdownInitQuit : public initquit {
 public:
   void on_quit() override {
+    s_writeRegistry.StopTimer();
     // 从 on_quit 抛出会打断宿主的关停序列，自己兜住。
     try {
       const size_t cancelledCount = GetProbeRegistry().CancelAll();
@@ -2222,7 +2576,7 @@ public:
   }
 };
 
-static initquit_factory_t<ProbeShutdownInitQuit> g_probe_shutdown_initquit;
+static initquit_factory_t<MetadataShutdownInitQuit> g_metadata_shutdown_initquit;
 
 } // anonymous namespace
 
@@ -2297,6 +2651,9 @@ void RegisterMetadataApi() {
   // metadata.writeBatch - Write tags to multiple files
   api::RegisterApi("metadata.writeBatch", MetadataWriteBatch);
 
+  api::RegisterApi("metadata.writeStatus", MetadataWriteStatus);
+  api::RegisterApi("metadata.writeLocks", MetadataWriteLocks);
+
   // metadata.embedArtwork - Embed artwork into file
   api::RegisterApi("metadata.embedArtwork", MetadataEmbedArtwork);
 
@@ -2315,5 +2672,5 @@ void RegisterMetadataApi() {
   // rating.get - Get track rating
   api::RegisterApi("rating.get", RatingGet);
 
-  LOG("Metadata API registered (14 APIs)");
+  LOG("Metadata API registered (17 APIs)");
 }

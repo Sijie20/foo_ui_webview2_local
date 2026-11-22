@@ -232,6 +232,8 @@ import type {
     MetadataRemoveTagParams,
     MetadataWriteParams,
     MetadataWriteBatchParams,
+    MetadataWriteLocksParams,
+    MetadataWriteStatusParams,
     MiscExitParams,
     MiscGetComponentPathParams,
     MiscGetFoobarPathParams,
@@ -707,6 +709,8 @@ import type {
     MetadataRemoveTagResponse,
     MetadataWriteResponse,
     MetadataWriteBatchResponse,
+    MetadataWriteLocksResponse,
+    MetadataWriteStatusResponse,
     MiscExitResponse,
     MiscGetComponentPathResponse,
     MiscGetFoobarPathResponse,
@@ -1207,6 +1211,8 @@ export interface ApiMethodMap {
     "metadata.removeTag": [MetadataRemoveTagParams, MetadataRemoveTagResponse];
     "metadata.write": [MetadataWriteParams, MetadataWriteResponse];
     "metadata.writeBatch": [MetadataWriteBatchParams, MetadataWriteBatchResponse];
+    "metadata.writeLocks": [MetadataWriteLocksParams, MetadataWriteLocksResponse];
+    "metadata.writeStatus": [MetadataWriteStatusParams, MetadataWriteStatusResponse];
     "misc.exit": [MiscExitParams, MiscExitResponse];
     "misc.getComponentPath": [MiscGetComponentPathParams, MiscGetComponentPathResponse];
     "misc.getFoobarPath": [MiscGetFoobarPathParams, MiscGetFoobarPathResponse];

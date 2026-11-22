@@ -155,6 +155,18 @@ const result = await fb.metadata.writeBatch([
 ]);
 ```
 
+## writeStatus(requestId)
+
+签名：`fb.metadata.writeStatus(requestId: number): Promise<MetadataWriteStatusResponse>`
+
+用回执中的 `requestId` 轮询已派发的标签写入或批次。见[写入状态契约](../api/metadata.md#metadata-writestatus)。
+
+## writeLocks()
+
+签名：`fb.metadata.writeLocks(): Promise<MetadataWriteLocksResponse>`
+
+列出组件各 WebView 共享的当前标签写入锁。见[文件锁契约](../api/metadata.md#metadata-writelocks)。
+
 ## 直接读取文件
 
 ### readRaw(path, opts?)

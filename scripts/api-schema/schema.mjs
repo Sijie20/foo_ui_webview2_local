@@ -316,10 +316,9 @@ function checkParamsReach(obj, where, types) {
   object(obj, where);
 }
 
-// Keys the bridge writes on every response: `success` on both shapes, `error` and `code` on
-// the failure envelope, `skippedPaths` when a skipInvalid path check dropped entries. A
-// result declares only the method's own fields; nested objects are not envelopes and may
-// use these names.
+// The bridge writes `success` on both shapes, `error` and a string `code` on failures, and
+// `skippedPaths` when a skipInvalid path check dropped entries. A successful result can
+// carry an integer `code` such as a host completion code. Nested objects may use any key.
 const ENVELOPE_KEYS = ['success', 'error', 'code', 'skippedPaths'];
 
 // An event payload follows the result rules but carries no envelope, so it may use the
@@ -331,6 +330,7 @@ function parseTopObject(node, where, role) {
   if (role === 'params' && body.additional !== false) fail(where, 'params must set "additionalProperties": false');
   if (role === 'result') {
     for (const p of body.properties) {
+      if (p.key === 'code' && p.kind === 'integer') continue;
       if (ENVELOPE_KEYS.includes(p.key)) fail(`${where}.properties.${p.key}`, `"${p.key}" is written by the bridge envelope; declare only the method's own fields`);
     }
   }

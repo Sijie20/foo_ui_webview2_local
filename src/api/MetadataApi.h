@@ -5,6 +5,7 @@
 
 // Register all metadata editing related APIs
 // metadata.write, metadata.writeBatch, metadata.embedArtwork, metadata.removeTag
+// metadata.writeStatus, metadata.writeLocks
 // metadata.read, metadata.readByPath, metadata.readRaw, metadata.readBatch
 // metadata.probeBatchAsync, metadata.cancelProbe (async cancellable probe)
 // metadata.removeEmbeddedArt, metadata.removeField (alias of removeTag)

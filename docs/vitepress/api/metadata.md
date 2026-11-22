@@ -324,7 +324,7 @@ await fb2k.invoke('metadata.removeField', {
 ### metadata.removeTag
 
 <!-- api-schema:begin metadata.removeTag -->
-Queue the removal of tags from one track and return at once. The outcome arrives as `metadata:writeComplete` with `operation: "removeTag"`, broadcast to every window. A WAV file that would hold non-ASCII tag text after the removal is refused as in `metadata.write`.
+Queue the removal of tags from one track and return at once. The outcome arrives as `metadata:writeComplete` with `operation: "removeTag"`, broadcast to every window. A WAV file that would hold non-ASCII tag text after the removal is refused as in `metadata.write`. A conflicting file lock fails with `WRITE_LOCKED` and a `holder`.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -357,7 +357,7 @@ await fb2k.invoke('metadata.removeTag', {
 ### metadata.write
 
 <!-- api-schema:begin metadata.write -->
-Queue a tag write to one track and return at once. foobar2000 writes the file in the background and reports the outcome as `metadata:writeComplete`, broadcast to every window. A request that leaves nothing to write succeeds without dispatching. A WAV file that would hold non-ASCII tag text after the write is refused with `NOT_SUPPORTED` (`details.reason` is `wavInfoNonAscii`) and left untouched, because foobar2000 stores WAV tag text as ASCII in the RIFF INFO chunk and turns every other character into `?`.
+Queue a tag write to one track and return at once. foobar2000 writes the file in the background and reports the outcome as `metadata:writeComplete`, broadcast to every window. A request that leaves nothing to write succeeds without dispatching. A WAV file that would hold non-ASCII tag text after the write is refused with `NOT_SUPPORTED` (`details.reason` is `wavInfoNonAscii`) and left untouched, because foobar2000 stores WAV tag text as ASCII in the RIFF INFO chunk and turns every other character into `?`. A conflicting file lock fails with `WRITE_LOCKED` and a `holder`.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -396,7 +396,7 @@ await fb2k.invoke('metadata.write', {
 ### metadata.writeBatch
 
 <!-- api-schema:begin metadata.writeBatch -->
-Queue one `metadata.write` per entry and report how many went through. A dispatched write reports its own outcome later as `metadata:writeComplete`, so a file that does not exist still counts here. When any entry fails, the call fails with `OPERATION_FAILED` and the failure carries the same `successCount`, `failCount` and `errors`; the other entries were queued all the same. The success or partial-failure response and all completion events for this batch share one `requestId`.
+Queue one `metadata.write` per entry and report how many went through. A dispatched write reports its own outcome later as `metadata:writeComplete`, so a file that does not exist still counts here. The batch reserves all files it will write before it queues any item. A lock conflict fails the whole batch with `WRITE_LOCKED` and a `busy` list. Other entry-level failures still return `OPERATION_FAILED` with `successCount`, `failCount` and `errors` while letting the valid entries queue. The response and all completion events for this batch share one `requestId`.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -430,6 +430,66 @@ if (res.success === false) throw new Error(res.error);
 const { successCount, failCount } = res;
 ```
 
+### metadata.writeLocks
+
+<!-- api-schema:begin metadata.writeLocks -->
+List currently held tag-write locks shared by this component's windows.
+
+This method takes no parameters.
+
+**Returns**
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `locks` | `MetadataWriteLock[]` | Active file locks. |
+| `locks[].key` | `string` | Opaque file key, based on filesystem identity or a canonical path. |
+| `locks[].path` | `string` | Path as given by the first entry that reserved this file. |
+| `locks[].handlePath` | `string` | foobar2000 handle path of that entry. |
+| `locks[].subsong` | `integer` | Target subsong of that entry. The lock covers the file. |
+| `locks[].requestId` | `integer` | Request that holds the lock. |
+| `locks[].since` | `number` | Acquisition time in Unix milliseconds. |
+
+`success` is `true` on success. On failure the response is `{ success: false, error, code }`; see [Error codes](../reference/errors.md) for `code`.
+<!-- api-schema:end -->
+
+The component shares these locks across its WebViews. A lock covers the whole file, so different subsongs of the same file contend. The volume serial and file ID identify the file when available. If Windows cannot provide an identity, the lock falls back to the canonical path. Two aliases with different canonical paths can then be treated as different files.
+
+The lock is acquired before dispatch and released on the host's completion callback or when dispatch fails. A batch reserves all its writable targets together. Every conflicting item appears in `busy` as `{ path, subsong, holder }`, and none of the batch's entries are dispatched if any target is busy. Entries in one batch targeting the same file share a lock until their callbacks have all arrived. A single-write conflict reports `holder` directly. Both forms of `holder` contain `requestId`, `path`, `since`, and `subsong`.
+
+A 120-second timeout frees a stale lock. The timeout leaves the host write running and its status can remain `pending`. The locks cover `metadata.write`, `metadata.writeBatch`, `metadata.removeTag`, `metadata.removeField`, and other callers that use the same tag-write implementation. Native foobar2000 property pages and shortcuts that invoke the native editor bypass these locks. The component can enforce mutual exclusion only among those tag-write entry points.
+
+### metadata.writeStatus
+
+<!-- api-schema:begin metadata.writeStatus -->
+Poll a dispatched tag write by its process-wide request ID. Missing, expired and evicted entries return `unknown` with `success: true`.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `requestId` | `integer` | Yes | Process-wide request ID from a tag-write receipt. |
+
+**Returns**
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `requestId` | `integer` | The requested ID. |
+| `phase` | `"pending" \| "applied" \| "rejected" \| "cancelled" \| "unknown"` | State of the dispatched write or batch. |
+| `code` | `integer` | Host completion code. Present in a terminal phase. |
+| `status` | `string` | Host status, as in `metadata:writeComplete`. Present in a terminal phase. |
+| `path` | `string` | Path as given. Present for known single writes. |
+| `handlePath` | `string` | foobar2000 handle path. Present for known single writes. |
+| `subsong` | `integer` | Target subsong. Present for known single writes. |
+| `dispatchedAt` | `number` | First dispatch time in Unix milliseconds. |
+| `completedAt` | `number` | Completion time in Unix milliseconds. Present in a terminal phase. |
+
+`success` is `true` on success. On failure the response is `{ success: false, error, code }`; see [Error codes](../reference/errors.md) for `code`.
+<!-- api-schema:end -->
+
+Poll with the `requestId` from the dispatch receipt. The query succeeds with `pending` while waiting for the host. Completion code `0` gives `applied` with status `success`, code `1` gives `cancelled` with status `aborted`, and every other code gives `rejected` with status `error`. The host reports the same code and status in `metadata:writeComplete`.
+
+A batch remains `pending` until all dispatched entries report back. Any rejection makes the batch `rejected`, otherwise any cancellation makes it `cancelled`, and all successful callbacks give `applied`. The returned code comes from the first callback in the final phase. Refer to the receipt for per-item dispatch errors and the event for individual file outcomes.
+
+The process retains up to 512 requests for 15 minutes from dispatch, evicting the oldest when full. A request with no dispatched writes or a record that has expired or been evicted returns `unknown`. Restarting foobar2000 clears the history and restarts request numbering.
+
 ## Events
 
 ### metadata:writeComplete
@@ -458,6 +518,6 @@ fb2k.on('metadata:writeComplete', (e) => {
 ## Usage notes
 
 - `metadata.read`, `metadata.readByPath`, and `metadata.readRaw` all accept `path` and an optional `cueIndex` (default `-1`); a `path|subsong:N` value or `cueIndex` selects a container subsong. `metadata.readRaw` bypasses the metadb cache, and its successful result adds `source: "file"` to the structured `{ success, path, tags, info }` shape of `metadata.read`.
-- `metadata.write`, `metadata.removeTag`, and the compatibility endpoint `metadata.removeField` dispatch asynchronous updates. Successful dispatch is not final persistence confirmation: listen for the broadcast `metadata:writeComplete` payload (`{ operation, path, subsong, code, success, status }`).
+- `metadata.write`, `metadata.removeTag`, and the compatibility endpoint `metadata.removeField` dispatch asynchronous updates. Check the outcome with `metadata.writeStatus` or listen for the broadcast `metadata:writeComplete`.
 - `metadata.embedArtwork` requires a non-empty `path` and **raw Base64 image bytes** in `imageData`. Do not pass a `data:image/...;base64,` header, a `base64:` marker, or an `fb2k://` URL; strip a standard Data URL at its first comma before invoking this endpoint. `type` defaults to `front`; `cover_front` and `cover_back` are accepted as aliases for `front` and `back`, and any other value fails with `INVALID_PARAMS`. `target` is an array: omitted it defaults to `embedded`, and accepts `embedded`, `file`, and `all` (both) in any combination, while a plain string such as `"file"` fails with `INVALID_PARAMS` (the SDK helpers wrap a single target string in a one-element array). With both targets, each outcome is reported under `results`; the call succeeds when either target succeeds, and fails with `OPERATION_FAILED` (still carrying `results`) only when both fail.
 - `metadata.removeEmbeddedArt` removes one picture `type`, or all pictures when `type` is omitted or `removeAll` is `true`. It requires a format that supports the `album_art_editor` interface.

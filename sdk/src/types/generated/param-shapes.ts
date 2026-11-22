@@ -1780,6 +1780,17 @@ export const API_PARAM_SHAPES: { readonly [M in keyof ApiParamsMap]: ParamShape 
             "items"
         ]
     },
+    "metadata.writeLocks": {
+        "keys": {}
+    },
+    "metadata.writeStatus": {
+        "keys": {
+            "requestId": null
+        },
+        "required": [
+            "requestId"
+        ]
+    },
     "misc.exit": {
         "keys": {}
     },

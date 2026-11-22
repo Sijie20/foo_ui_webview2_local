@@ -87,6 +87,7 @@ foo_ui_webview2 的所有 API 在失败时遵循统一的错误信封结构。
 | `OPERATION_PENDING` | 媒体库仍在加载 |
 | `STALE_TARGET` | 目标状态或内容版本已过期（乐观并发冲突） |
 | `LOCKED` | 播放列表处于锁定状态 |
+| `WRITE_LOCKED` | 目标文件的组件写入锁已被另一个标签写入请求占用 |
 | `NOT_SUPPORTED` | 当前环境或数据不支持这个操作 |
 | `PANEL_MODE_UNSUPPORTED` | 从 DUI/CUI 面板调用了需要独立主窗口的方法。要预先知道运行模式，用 `window.getMode` |
 | `LIBRARY_DISABLED` | 媒体库未启用 |

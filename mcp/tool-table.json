@@ -412,8 +412,8 @@
       }
     },
     "fb2k_track_read": {
-      "description": "Read track files: tags and technical info from the library cache or straight from the file, the tags of several files at once, a track's rating, cover art, and native file identity. Changes nothing.",
-      "zh": "读取曲目文件：取自媒体库缓存或直接读文件的标签与技术信息，一次读取多个文件的标签，曲目的评分、封面及原生文件身份。不改动任何东西。",
+      "description": "Read track files: tags, technical info, ratings, cover art, and native file identity. Inspect tag-write status and active file locks.",
+      "zh": "读取曲目标签、技术信息、评分、封面和原生文件身份，并查询标签写入状态与当前文件锁。",
       "params": {
         "path": "Track path: native, `file://`, or with a `|subsong:N` suffix selecting a subsong; the metadata and rating actions also take a trailing `#N`."
       },
@@ -429,6 +429,12 @@
         },
         "metadata.identity": {
           "description": "Read the volume serial number, 128-bit file ID, and foobar2000 handle path of a native media file"
+        },
+        "metadata.writeStatus": {
+          "description": "Poll a tag write or batch by request ID"
+        },
+        "metadata.writeLocks": {
+          "description": "List the component's active tag-write file locks"
         },
         "rating.get": {
           "description": "Get track rating (reads foo_playcount stats first, falls back to RATING tag)"

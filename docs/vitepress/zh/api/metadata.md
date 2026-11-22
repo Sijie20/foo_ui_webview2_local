@@ -246,7 +246,7 @@ const { cancelled } = res;
 写入元数据标签到文件。使用 `metadb_io_v2::update_info_async` 异步写入。标签键名自动转为大写。
 
 <!-- api-schema:begin metadata.write -->
-将针对单个曲目的标签写入请求加入后台队列并立即返回；foobar2000 宿主在后台线程执行物理文件写入，并在操作完成后向所有窗口广播 `metadata:writeComplete` 事件；请求中未包含有效待写标签时直接返回成功且不派发后台写入；目标为 WAV 且写入后标签含非 ASCII 文本时以 `NOT_SUPPORTED` 拒绝（`details.reason` 为 `wavInfoNonAscii`）且不改动文件，因为 foobar2000 在 WAV 的 RIFF INFO 块里只存 ASCII，其余字符一律写成 `?`
+将针对单个曲目的标签写入请求加入后台队列并立即返回；foobar2000 宿主在后台线程执行物理文件写入，并在操作完成后向所有窗口广播 `metadata:writeComplete` 事件；无有效待写标签时直接返回成功且不派发；目标为 WAV 且写入后标签含非 ASCII 文本时以 `NOT_SUPPORTED` 拒绝（`details.reason` 为 `wavInfoNonAscii`），因为 WAV 的 RIFF INFO 块里只存 ASCII，其余字符会变成 `?`。文件锁冲突时返回 `WRITE_LOCKED` 和 `holder`
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -293,7 +293,7 @@ await fb2k.invoke('metadata.write', {
 移除指定标签。标签名自动转为大写。
 
 <!-- api-schema:begin metadata.removeTag -->
-将针对单个曲目的标签删除请求加入后台队列并立即返回；操作完成后向所有窗口广播 `operation: "removeTag"` 的 `metadata:writeComplete` 事件；目标为 WAV 且删除后标签仍含非 ASCII 文本时与 `metadata.write` 一样被拒绝
+将针对单个曲目的标签删除请求加入后台队列并立即返回；操作完成后向所有窗口广播 `operation: "removeTag"` 的 `metadata:writeComplete` 事件；目标为 WAV 且删除后标签仍含非 ASCII 文本时与 `metadata.write` 一样被拒绝。文件锁冲突时返回 `WRITE_LOCKED` 和 `holder`
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -334,7 +334,7 @@ await fb2k.invoke('metadata.removeTag', {
 批量写入多个文件的元数据。逐个调用 `metadata.write`。
 
 <!-- api-schema:begin metadata.writeBatch -->
-批量排入多个曲目的标签写入请求，并报告成功入队的数量；已派发的单项写入在完成后独立广播 `metadata:writeComplete` 事件（不存在的文件在此阶段亦计入入队成功）；若有条目参数非法则整次调用以 `OPERATION_FAILED` 失败（错误详情附带 `successCount`、`failCount` 与 `errors` 列表，其他合法项照常入队）；回执（包括部分失败的错误回执）与本批全部完成事件共用同一个 `requestId`
+批量排入标签写入并报告入队数量；已派发的单项独立广播 `metadata:writeComplete`（不存在的文件也可入队）。批次先占用所有待写文件的锁，任一锁冲突则整批以 `WRITE_LOCKED` 失败并返回 `busy`。其余逐项错误仍以 `OPERATION_FAILED` 返回 `successCount`、`failCount` 和 `errors`，合法项照常入队。回执与本批所有完成事件共用同一个 `requestId`
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -471,6 +471,66 @@ await fb2k.invoke('metadata.embedArtwork', {
 成功时 `success` 为 `true`；失败时返回 `{ success: false, error, code }`，`code` 见[错误码](../reference/errors.md)。
 <!-- api-schema:end -->
 
+### metadata.writeLocks
+
+<!-- api-schema:begin metadata.writeLocks -->
+列出组件各窗口共享的当前标签写入锁
+
+无参数。
+
+**返回值**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `locks` | `MetadataWriteLock[]` | 当前文件锁列表 |
+| `locks[].key` | `string` | 不透明文件键，基于文件系统身份或规范路径 |
+| `locks[].path` | `string` | 本次占锁的首个条目传入的原样路径 |
+| `locks[].handlePath` | `string` | 该条目的 foobar2000 句柄路径 |
+| `locks[].subsong` | `integer` | 该条目的目标子曲目，锁覆盖整个文件 |
+| `locks[].requestId` | `integer` | 持锁请求编号 |
+| `locks[].since` | `number` | 占锁时间，Unix 毫秒 |
+
+成功时 `success` 为 `true`；失败时返回 `{ success: false, error, code }`，`code` 见[错误码](../reference/errors.md)。
+<!-- api-schema:end -->
+
+组件的各个 WebView 共享这组锁。锁覆盖整个文件，同一文件的不同子曲目也会争用。优先以卷序列号加文件 ID 标识文件。Windows 无法提供文件身份时使用规范路径；规范路径不同的别名在此情况下可能被视为不同文件。
+
+派发前占锁，宿主完成回调或派发失败时释放。批次在派发任何条目前统一占用所有待写文件的锁。只要有冲突，整批都不派发，`busy` 按冲突条目列出 `{ path, subsong, holder }`。一批内写入同一文件的条目共享一把锁，全部回调后才释放。单项冲突直接返回 `holder`。两种回执中的 `holder` 都包含 `requestId`、`path`、`since` 和 `subsong`。
+
+占锁 120 秒后超时释放，以防丢失回调导致长期占锁。超时后宿主写入仍可继续，查询状态也可保持 `pending`。锁覆盖 `metadata.write`、`metadata.writeBatch`、`metadata.removeTag`、`metadata.removeField` 和复用同一标签写入实现的调用方。**foobar2000 原生属性页和调用原生编辑器的快捷键都会绕过此锁。** 组件只能在这些标签写入入口之间实现互斥。
+
+### metadata.writeStatus
+
+<!-- api-schema:begin metadata.writeStatus -->
+按进程内请求编号轮询已派发的标签写入。找不到、已过期或被淘汰的记录返回 `success: true` 和 `unknown`
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `requestId` | `integer` | 是 | 标签写入回执中的进程内请求编号 |
+
+**返回值**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `requestId` | `integer` | 查询的请求编号 |
+| `phase` | `"pending" \| "applied" \| "rejected" \| "cancelled" \| "unknown"` | 已派发写入或批次的状态 |
+| `code` | `integer` | 宿主完成码，终态时返回 |
+| `status` | `string` | 宿主完成状态，与 `metadata:writeComplete` 一致，终态时返回 |
+| `path` | `string` | 请求传入的原样路径，已知的单项写入才返回 |
+| `handlePath` | `string` | foobar2000 句柄路径，已知的单项写入才返回 |
+| `subsong` | `integer` | 目标子曲目，已知的单项写入才返回 |
+| `dispatchedAt` | `number` | 首次派发时间，Unix 毫秒 |
+| `completedAt` | `number` | 完成时间，Unix 毫秒，终态时返回 |
+
+成功时 `success` 为 `true`；失败时返回 `{ success: false, error, code }`，`code` 见[错误码](../reference/errors.md)。
+<!-- api-schema:end -->
+
+用派发回执中的 `requestId` 轮询。等待宿主完成时返回 `pending`。完成码 `0` 对应 `applied` 和 `success`，`1` 对应 `cancelled` 和 `aborted`，其余完成码对应 `rejected` 和 `error`。完成码和状态字符串与 `metadata:writeComplete` 一致。
+
+批次在所有已派发条目回调前保持 `pending`。任一拒绝则为 `rejected`，其次任一取消则为 `cancelled`，全部成功才是 `applied`。完成码取最终阶段中最先收到的回调。逐项派发错误见原回执，单个文件的结果见完成事件。
+
+进程最多保留 512 条请求记录，每条自派发起保留 15 分钟，容量满时淘汰最早的记录。未派发任何写入、已过期或被淘汰的请求均返回 `unknown`。foobar2000 重启会清空记录并重新编号。
+
 ## 事件
 
 ### metadata:writeComplete
@@ -499,6 +559,6 @@ fb2k.on('metadata:writeComplete', (e) => {
 ## 使用说明
 
 - `metadata.read`、`metadata.readByPath` 与 `metadata.readRaw` 均需要 `path`，并支持可选的 `cueIndex`（默认 `-1`）；可通过 `path|subsong:N` 或 `cueIndex` 寻址容器子曲目；`readRaw` 绕过 metadb 缓存直接读盘，返回结果在 `metadata.read` 的结构化 `{ success, path, tags, info }` 基础上追加 `source: "file"`
-- `metadata.write`、`metadata.removeTag` 与兼容接口 `metadata.removeField` 均采用异步派发；派发成功仅表示任务已入队，不代表已持久化落盘；请通过监听广播事件 `metadata:writeComplete`（payload 为 `{ operation, path, subsong, code, success, status }`）获取最终写入结果
+- `metadata.write`、`metadata.removeTag` 与兼容接口 `metadata.removeField` 均采用异步派发。用 `metadata.writeStatus` 或监听广播事件 `metadata:writeComplete` 获取最终结果。
 - `metadata.embedArtwork` 必须传入非空 `path` 与裸 Base64 字符串 `imageData`；`type` 默认 `front`（`cover_front` 与 `cover_back` 分别等同 `front` 与 `back`，其余取值以 `INVALID_PARAMS` 失败）；`target` 为数组（省略时默认 `["embedded"]`，支持 `embedded`、`file`、`all` 的任意组合，直接传入裸字符串会以 `INVALID_PARAMS` 失败；SDK 封装会自动将单目标包装为数组）；同时指定两处目标时各目标状态记录于 `results`，任一目标成功即整次调用成功，仅当两处均失败时以 `OPERATION_FAILED` 失败（错误信封同样附带 `results`）
 - `metadata.removeEmbeddedArt` 移除指定 `type` 的内嵌图片；省略 `type` 或显式设置 `removeAll: true` 时全量清空所有内嵌封面；目标音频格式必须受 SDK 的 `album_art_editor` 接口支持

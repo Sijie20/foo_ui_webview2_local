@@ -237,7 +237,8 @@ export const metadata = {
             ...(opts || {}),
         }),
     /**
-     * Queue one write per entry. When any entry fails (for example one
+     * Queue one write per entry. A file lock conflict prevents the entire
+     * batch from dispatching. When an entry otherwise fails (for example one
      * without `tags` or with an invalid tag array), the call resolves as a
      * failure envelope that still carries `successCount`, `failCount` and
      * `errors`; the other entries were dispatched all the same.
@@ -246,6 +247,12 @@ export const metadata = {
         call('metadata.writeBatch', {
             items,
         }),
+    /** Poll the host completion status of a tag write or batch. */
+    writeStatus: (requestId: number) =>
+        call('metadata.writeStatus', { requestId }),
+    /** List the tag-write locks shared across the component's windows. */
+    writeLocks: () =>
+        call('metadata.writeLocks', {}),
     /**
      * Write artwork into the audio file or alongside it.
      *

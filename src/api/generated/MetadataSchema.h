@@ -37,6 +37,11 @@ struct MetadataWriteBatchError;
 struct WriteBatchResult;
 struct MetadataWriteBatchItem;
 struct WriteBatchParams;
+struct WriteStatusResult;
+struct WriteStatusParams;
+struct MetadataWriteLock;
+struct WriteLocksResult;
+struct WriteLocksParams;
 struct EmbedArtworkResult;
 struct EmbedArtworkParams;
 struct RemoveEmbeddedArtResult;
@@ -71,6 +76,11 @@ inline json ToJson(const MetadataWriteBatchError& v);
 inline json ToJson(const WriteBatchResult& v);
 inline bool FromJson(const json& j, MetadataWriteBatchItem& out, std::string& error, const std::string& where = {});
 inline bool FromJson(const json& j, WriteBatchParams& out, std::string& error, const std::string& where = {});
+inline json ToJson(const WriteStatusResult& v);
+inline bool FromJson(const json& j, WriteStatusParams& out, std::string& error, const std::string& where = {});
+inline json ToJson(const MetadataWriteLock& v);
+inline json ToJson(const WriteLocksResult& v);
+inline bool FromJson(const json& j, WriteLocksParams& out, std::string& error, const std::string& where = {});
 inline json ToJson(const EmbedArtworkResult& v);
 inline bool FromJson(const json& j, EmbedArtworkParams& out, std::string& error, const std::string& where = {});
 inline json ToJson(const RemoveEmbeddedArtResult& v);
@@ -467,6 +477,95 @@ inline bool FromJson(const json& j, WriteBatchParams& out, std::string& error, c
     return r.IsObject()
         && r.OnlyKeys({"items"})
         && r.Required("items", out.items);
+}
+
+struct WriteStatusResult {
+    static constexpr std::array<std::string_view, 9> kFields{{"requestId", "phase", "code", "status", "path", "handlePath", "subsong", "dispatchedAt", "completedAt"}};
+
+    std::int64_t requestId{};
+    std::string phase{};
+    std::optional<std::int64_t> code{};
+    std::optional<std::string> status{};
+    std::optional<std::string> path{};
+    std::optional<std::string> handlePath{};
+    std::optional<std::int64_t> subsong{};
+    std::optional<double> dispatchedAt{};
+    std::optional<double> completedAt{};
+};
+
+inline json ToJson(const WriteStatusResult& v) {
+    json j = json::object();
+    api::results::Put(j, "requestId", v.requestId);
+    api::results::Put(j, "phase", v.phase);
+    api::results::Put(j, "code", v.code);
+    api::results::Put(j, "status", v.status);
+    api::results::Put(j, "path", v.path);
+    api::results::Put(j, "handlePath", v.handlePath);
+    api::results::Put(j, "subsong", v.subsong);
+    api::results::Put(j, "dispatchedAt", v.dispatchedAt);
+    api::results::Put(j, "completedAt", v.completedAt);
+    return j;
+}
+
+struct WriteStatusParams {
+    static constexpr const char* kMethod = "metadata.writeStatus";
+    static constexpr std::array<api::params::PathParam, 0> kPathParams{};
+    using Result = WriteStatusResult;
+
+    std::int64_t requestId{};
+};
+
+inline bool FromJson(const json& j, WriteStatusParams& out, std::string& error, const std::string& where) {
+    api::params::Reader r(j, error, where);
+    return r.IsObject()
+        && r.OnlyKeys({"requestId"})
+        && r.Required("requestId", out.requestId);
+}
+
+struct MetadataWriteLock {
+    static constexpr std::array<std::string_view, 6> kFields{{"key", "path", "handlePath", "subsong", "requestId", "since"}};
+
+    std::string key{};
+    std::string path{};
+    std::string handlePath{};
+    std::int64_t subsong{};
+    std::int64_t requestId{};
+    double since{};
+};
+
+inline json ToJson(const MetadataWriteLock& v) {
+    json j = json::object();
+    api::results::Put(j, "key", v.key);
+    api::results::Put(j, "path", v.path);
+    api::results::Put(j, "handlePath", v.handlePath);
+    api::results::Put(j, "subsong", v.subsong);
+    api::results::Put(j, "requestId", v.requestId);
+    api::results::Put(j, "since", v.since);
+    return j;
+}
+
+struct WriteLocksResult {
+    static constexpr std::array<std::string_view, 1> kFields{{"locks"}};
+
+    std::vector<MetadataWriteLock> locks{};
+};
+
+inline json ToJson(const WriteLocksResult& v) {
+    json j = json::object();
+    api::results::Put(j, "locks", v.locks);
+    return j;
+}
+
+struct WriteLocksParams {
+    static constexpr const char* kMethod = "metadata.writeLocks";
+    static constexpr std::array<api::params::PathParam, 0> kPathParams{};
+    using Result = WriteLocksResult;
+};
+
+inline bool FromJson(const json& j, WriteLocksParams&, std::string& error, const std::string& where) {
+    api::params::Reader r(j, error, where);
+    return r.IsObject()
+        && r.OnlyKeys({});
 }
 
 struct EmbedArtworkResult {
