@@ -30,6 +30,23 @@ jobs:
           & $msbuild foo_ui_webview2.sln /t:foo_ui_webview2 /p:Configuration=Release /p:Platform=x64 @toolsetArgs /m /nologo /v:m
           if ($LASTEXITCODE -ne 0) { throw "x64 build failed ($LASTEXITCODE)" }
           .\build-package.ps1 -Configuration Release -SkipBuild -IncludeSDK:$false
+      - name: Build and run GoogleTest (x64)
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -property installationPath -prerelease | Select-Object -First 1
+          $msbuild = Join-Path $vsPath "MSBuild\Current\Bin\MSBuild.exe"
+          $hasV145 = Get-ChildItem -Path (Join-Path $vsPath "MSBuild\Microsoft\VC") -Recurse -Filter "Toolset.props" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\v145\\' }
+          $toolsetArgs = @()
+          if (-not $hasV145) { $toolsetArgs = @("/p:PlatformToolset=v143") }
+          & $msbuild foo_ui_webview2.sln /t:foo_ui_webview2_tests /p:Configuration=Release /p:Platform=x64 @toolsetArgs /m /nologo /v:m
+          if ($LASTEXITCODE -ne 0) { throw "x64 test build failed ($LASTEXITCODE)" }
+          .\bin\tests\Release_x64\foo_ui_webview2_tests.exe --gtest_output=xml:test-results.xml
+          if ($LASTEXITCODE -ne 0) { throw "GoogleTest failed ($LASTEXITCODE)" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: test-results.xml
       - uses: actions/upload-artifact@v4
         with:
           name: component
