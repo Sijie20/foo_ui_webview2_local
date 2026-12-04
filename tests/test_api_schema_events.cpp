@@ -691,12 +691,15 @@ TEST(ApiSchemaEvents, FileAndMetadataEventsKeepTheirKeys) {
     written.subsong = 0;
     written.code = 2;
     written.status = "error";
+    // The schema added requestId and handlePath in ce23b19; both serialize at their defaults.
     EXPECT_EQ(ToJson(written), (json{{"operation", "removeTag"},
                                      {"path", "D:\\a.flac"},
                                      {"subsong", 0},
                                      {"code", 2},
                                      {"success", false},
-                                     {"status", "error"}}));
+                                     {"status", "error"},
+                                     {"requestId", 0},
+                                     {"handlePath", ""}}));
 }
 
 TEST(ApiSchemaEvents, HttpAndLibraryGetAllEventsKeepTheirKeys) {
