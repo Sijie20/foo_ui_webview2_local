@@ -10,6 +10,14 @@
 #include <cstdint>
 #include <random>
 #include <mutex>
+#include <ostream>
+
+// Keep GoogleTest from recursively treating JSON primitive values as containers.
+NLOHMANN_JSON_NAMESPACE_BEGIN
+inline void PrintTo(const json& value, std::ostream* out) {
+    *out << value.dump();
+}
+NLOHMANN_JSON_NAMESPACE_END
 
 // Drag-and-drop tests build DROPFILES blobs by hand, so they need the Win32
 // and Shell declarations. DROPFILES itself lives in ShlObj_core.h; shellapi.h
