@@ -168,6 +168,7 @@
     <ClCompile Include="test_taskbar_progress_policy.cpp" />
     <ClCompile Include="test_match_pattern.cpp" />
     <ClCompile Include="test_bridge_dispatch.cpp" />
+    <ClCompile Include="test_bridge_dialog_timeout.cpp" />
     <ClCompile Include="test_send_format.cpp" />
     <ClCompile Include="test_path_security_decorator.cpp" />
     <ClCompile Include="test_api_path_security.cpp" />

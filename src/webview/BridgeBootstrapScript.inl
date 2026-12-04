@@ -21,13 +21,21 @@ constexpr const wchar_t* kBridgeBootstrapScript = LR"(
         window.fb2k = window.fb2k || {
             _callbacks: new Map(),
             _callId: 0,
+            _fileDialogTimeoutMs: 120000,
+
+            setFileDialogTimeout: function({ requestMs } = {}) {
+                if (!Number.isInteger(requestMs) || requestMs < 1 || requestMs > 2147483647) {
+                    throw new RangeError('requestMs must be an integer from 1 to 2147483647');
+                }
+                this._fileDialogTimeoutMs = requestMs;
+            },
             
             // 发送请求到 C++
             invoke: function(method, params) {
                 return new Promise((resolve, reject) => {
                     // A subframe's chrome.webview.postMessage does not reach
                     // the host, so the request would sit in _callbacks until
-                    // the 30s timeout below rejected it with a message that
+                    // the timeout below rejected it with a message that
                     // says nothing about the real cause. Reject now, on the
                     // same _isMainFrame test the drag-drop snapshot uses, so a
                     // framed caller cannot observe the two boundaries
@@ -45,24 +53,32 @@ constexpr const wchar_t* kBridgeBootstrapScript = LR"(
                     }
 
                     const id = ++this._callId;
-                    this._callbacks.set(id, { resolve, reject });
-                    
-                    window.chrome.webview.postMessage({
-                        type: 'invoke',
-                        id: id,
-                        method: method,
-                        params: params || {}
-                    });
-                    
+                    const isFileDialog = method === 'dialog.openFile' ||
+                        method === 'dialog.saveFile' || method === 'dialog.openFolder';
+                    const timeoutMs = isFileDialog ? this._fileDialogTimeoutMs : 30000;
+
                     // 超时只说明页面不再等了：宿主可能仍在执行，也可能已执行完，之后到达的应答被丢弃。
-                    setTimeout(() => {
-                        if (this._callbacks.has(id)) {
-                            this._callbacks.delete(id);
+                    const timer = setTimeout(() => {
+                        if (this._callbacks.delete(id)) {
                             const err = new Error('Request timeout: ' + method);
                             err.code = 'TIMEOUT';
                             reject(err);
                         }
-                    }, 30000);
+                    }, timeoutMs);
+                    this._callbacks.set(id, { resolve, reject, timer });
+
+                    try {
+                        window.chrome.webview.postMessage({
+                            type: 'invoke',
+                            id: id,
+                            method: method,
+                            params: params || {}
+                        });
+                    } catch (err) {
+                        this._callbacks.delete(id);
+                        clearTimeout(timer);
+                        reject(err);
+                    }
                 });
             },
             
@@ -71,6 +87,7 @@ constexpr const wchar_t* kBridgeBootstrapScript = LR"(
                 const callback = this._callbacks.get(id);
                 if (callback) {
                     this._callbacks.delete(id);
+                    clearTimeout(callback.timer);
                     if (error) {
                         const err = new Error(error);
                         if (code) err.code = code;

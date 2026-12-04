@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.2.6 (2026-12-05, local)
+
+### Fixed
+
+- The native open-file, save-file and folder pickers now wait up to 120 seconds by default. Set a different limit for future picker calls in the current page with `window.fb2k.setFileDialogTimeout({ requestMs: 180000 })`. The value must be a whole number from 1 to 2,147,483,647 milliseconds.
+- A picker deadline rejects with `error.code === 'TIMEOUT'`. Cancel returns `{ success: true, canceled: true, ... }` with an empty selection. A native picker failure returns `{ success: false, code: 'OPERATION_FAILED', error }`, including when the host cannot read the selected path.
+
 ## v2.2.2 (2026-11-14, local)
 
 ### New features

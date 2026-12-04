@@ -241,8 +241,9 @@ export class Bridge {
      *          `success: false`, `code: 'NOT_SUPPORTED'` and the method
      *          name in `details.method`. It rejects instead when no
      *          handler answers, for example for an unknown method, an
-     *          exception inside the handler, no answer within 30 s, or a
-     *          call from a subframe.
+     *          exception inside the handler, a request timeout, or a call from
+     *          a subframe. The default timeout is 30 s for most methods and
+     *          120 s for the native file and folder pickers.
      */
     async invoke<TResp = unknown>(
         method: string,

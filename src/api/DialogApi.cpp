@@ -180,6 +180,9 @@ namespace {
         }
         
         pFileOpen->Release();
+        if (result.filePaths.empty()) {
+            return api::Fail("Failed to read selected file paths", ApiErrorCode::OPERATION_FAILED);
+        }
         return result;
     }
     
@@ -243,6 +246,9 @@ namespace {
         }
         
         pFileSave->Release();
+        if (result.filePath.empty()) {
+            return api::Fail("Failed to read selected save path", ApiErrorCode::OPERATION_FAILED);
+        }
         return result;
     }
     
@@ -299,6 +305,9 @@ namespace {
         }
         
         pFileOpen->Release();
+        if (result.folderPath.empty()) {
+            return api::Fail("Failed to read selected folder path", ApiErrorCode::OPERATION_FAILED);
+        }
         return result;
     }
     

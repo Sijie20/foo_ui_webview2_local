@@ -3,7 +3,7 @@
  *
  * The fb2k host (foo_ui_webview2.dll) injects `window.fb2k` into every
  * WebView2 instance during initialization. All SDK calls flow through
- * the four methods declared here.
+ * the bridge methods declared here.
  *
  * The transitional `window._nativeFb2k` alias is also typed because
  * the runtime probes both names.
@@ -32,6 +32,12 @@ export interface NativeFb2k {
         method: string,
         params?: object,
     ): Promise<TResp>;
+
+    /**
+     * Set the timeout for future native file and folder picker calls in this
+     * document. The default is 120000 ms. Supported in component 2.2.6 and later.
+     */
+    setFileDialogTimeout?(options: { requestMs: number }): void;
 
     /**
      * Subscribe to a C++-emitted event.
