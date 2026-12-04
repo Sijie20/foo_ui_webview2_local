@@ -1,8 +1,24 @@
 # UI API
 
-The `ui` namespace provides methods for displaying native popup menus, balloon notifications, context menus, and theme toast events.
+The `ui` namespace provides methods for displaying native popup menus, balloon notifications, context menus, and theme toast events, and for listing Windows font families.
 
 ## ui
+
+### ui.getSystemFonts
+
+<!-- api-schema:begin ui.getSystemFonts -->
+List the available Windows font family names, sorted and deduplicated. Vertical aliases starting with `@` are omitted. Returns an empty list if enumeration fails.
+
+This method takes no parameters.
+
+**Returns**
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `fonts` | `string[]` | Font family names. |
+
+`success` is `true` on success. On failure the response is `{ success: false, error, code }`; see [Error codes](../reference/errors.md) for `code`.
+<!-- api-schema:end -->
 
 ### ui.hideNotification
 

@@ -23,6 +23,8 @@ struct ShowNotificationResult;
 struct ShowNotificationParams;
 struct HideNotificationParams;
 struct ShowContextMenuParams;
+struct GetSystemFontsResult;
+struct GetSystemFontsParams;
 struct MenuItemClickedPayload;
 struct ToastPayload;
 struct ColoursChangedPayload;
@@ -35,6 +37,8 @@ inline json ToJson(const ShowNotificationResult& v);
 inline bool FromJson(const json& j, ShowNotificationParams& out, std::string& error, const std::string& where = {});
 inline bool FromJson(const json& j, HideNotificationParams& out, std::string& error, const std::string& where = {});
 inline bool FromJson(const json& j, ShowContextMenuParams& out, std::string& error, const std::string& where = {});
+inline json ToJson(const GetSystemFontsResult& v);
+inline bool FromJson(const json& j, GetSystemFontsParams& out, std::string& error, const std::string& where = {});
 inline json ToJson(const MenuItemClickedPayload& v);
 inline json ToJson(const ToastPayload& v);
 inline json ToJson(const ColoursChangedPayload& v);
@@ -183,6 +187,30 @@ inline bool FromJson(const json& j, ShowContextMenuParams& out, std::string& err
         && r.OnlyKeys({"x", "y"})
         && r.Optional("x", out.x)
         && r.Optional("y", out.y);
+}
+
+struct GetSystemFontsResult {
+    static constexpr std::array<std::string_view, 1> kFields{{"fonts"}};
+
+    std::vector<std::string> fonts{};
+};
+
+inline json ToJson(const GetSystemFontsResult& v) {
+    json j = json::object();
+    api::results::Put(j, "fonts", v.fonts);
+    return j;
+}
+
+struct GetSystemFontsParams {
+    static constexpr const char* kMethod = "ui.getSystemFonts";
+    static constexpr std::array<api::params::PathParam, 0> kPathParams{};
+    using Result = GetSystemFontsResult;
+};
+
+inline bool FromJson(const json& j, GetSystemFontsParams&, std::string& error, const std::string& where) {
+    api::params::Reader r(j, error, where);
+    return r.IsObject()
+        && r.OnlyKeys({});
 }
 
 struct MenuItemClickedPayload {

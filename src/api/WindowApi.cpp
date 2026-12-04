@@ -22,6 +22,7 @@
 #include "settings/SecurityConfig.h"
 #include "settings/WindowStateConfig.h"
 #include "core/WebViewPanel.h"  // panel.getConfig/setConfig API
+#include "utils/Encoding.h"
 
 #include <algorithm>
 #include <limits>
@@ -1515,6 +1516,41 @@ api::Result<void> UiShowContextMenu(const api::ui::ShowContextMenuParams& p) {
 }
 
 
+int CALLBACK CollectSystemFont(const LOGFONTW* font, const TEXTMETRICW*, DWORD, LPARAM data) {
+    const auto* name = font->lfFaceName;
+    if (name[0] == L'\0' || name[0] == L'@') return TRUE;
+
+    auto& fonts = *reinterpret_cast<std::vector<std::string>*>(data);
+    try {
+        auto utf8Name = WideToUtf8(name);
+        if (utf8Name.empty()) return FALSE;
+        fonts.push_back(std::move(utf8Name));
+    } catch (...) {
+        // Stop enumeration on a collection failure without unwinding through GDI.
+        return FALSE;
+    }
+    return TRUE;
+}
+
+api::Result<api::ui::GetSystemFontsResult> UiGetSystemFonts(const api::ui::GetSystemFontsParams&) {
+    HDC dc = ::GetDC(nullptr);
+    if (!dc) return api::ui::GetSystemFontsResult{};
+
+    api::ui::GetSystemFontsResult result;
+    LOGFONTW filter{};
+    filter.lfCharSet = DEFAULT_CHARSET;
+    const int enumerated = ::EnumFontFamiliesExW(
+        dc, &filter, CollectSystemFont, reinterpret_cast<LPARAM>(&result.fonts), 0);
+    ::ReleaseDC(nullptr, dc);
+    if (!enumerated) return api::ui::GetSystemFontsResult{};
+
+    auto& fonts = result.fonts;
+    std::sort(fonts.begin(), fonts.end());
+    fonts.erase(std::unique(fonts.begin(), fonts.end()), fonts.end());
+    return result;
+}
+
+
 // ========== System Theme API ==========
 
 // system.getTheme - Get system theme information
@@ -2426,6 +2462,7 @@ void RegisterWindowApi() {
     api::RegisterApi("window.setMaximizeButtonRegion", WindowSetMaximizeButtonRegion);
     api::RegisterApi("window.getTitlebarInfo", WindowGetTitlebarInfo);
     api::RegisterApi("ui.showContextMenu", UiShowContextMenu);
+    api::RegisterApi("ui.getSystemFonts", UiGetSystemFonts);
     api::RegisterApi("system.getTheme", SystemGetTheme);
     api::RegisterApi("system.getDPI", SystemGetDPI);
     api::RegisterApi("window.setCornerPreference", WindowSetCornerPreference);

@@ -35,6 +35,13 @@ export interface Api {
    * @zh 弹出 foobar2000 主窗口上下文菜单（省略坐标、传入非正数或传入坐标与实际光标距离超过 50 像素时，自动纠正为当前系统光标位置以适配高 DPI 场景）
    */
   showContextMenu(params: ShowContextMenuParams): void;
+
+  /**
+   * List the available Windows font family names, sorted and deduplicated. Vertical aliases
+   * starting with `@` are omitted. Returns an empty list if enumeration fails.
+   * @zh 列出 Windows 中可用的字体族名称并排序去重，跳过以 `@` 开头的竖排别名；枚举失败时返回空数组
+   */
+  getSystemFonts(): GetSystemFontsResult;
 }
 
 export interface Events {
@@ -276,4 +283,12 @@ interface ShowContextMenuParams {
    * @default -1
    */
   y?: Int;
+}
+
+interface GetSystemFontsResult {
+  /**
+   * Font family names.
+   * @zh 字体族名称列表
+   */
+  fonts: string[];
 }

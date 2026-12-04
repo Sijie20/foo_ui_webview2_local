@@ -1,8 +1,8 @@
 # UI 界面 API
 
-提供原生弹出上下文菜单、Toast 消息通知与 Windows 系统托盘气泡通知等界面交互能力。
+提供原生弹出上下文菜单、Toast 消息通知、Windows 系统托盘气泡通知与字体族枚举等界面能力。
 
-## UI API - 界面交互 (5 个 API)
+## UI API - 界面交互 (6 个 API)
 
 ### ui.showCustomMenu
 
@@ -179,6 +179,22 @@ document.addEventListener('contextmenu', (e) => {
     fb2k.invoke('ui.showContextMenu', { x: e.screenX, y: e.screenY });
 });
 ```
+
+### ui.getSystemFonts
+
+<!-- api-schema:begin ui.getSystemFonts -->
+列出 Windows 中可用的字体族名称并排序去重，跳过以 `@` 开头的竖排别名；枚举失败时返回空数组
+
+无参数。
+
+**返回值**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `fonts` | `string[]` | 字体族名称列表 |
+
+成功时 `success` 为 `true`；失败时返回 `{ success: false, error, code }`，`code` 见[错误码](../reference/errors.md)。
+<!-- api-schema:end -->
 
 ## 交互投递与限制
 

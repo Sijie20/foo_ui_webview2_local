@@ -409,6 +409,7 @@ import type {
     TraySetMinimizeToTrayParams,
     TraySetTooltipParams,
     TrayShowBalloonParams,
+    UiGetSystemFontsParams,
     UiHideNotificationParams,
     UiShowContextMenuParams,
     UiShowCustomMenuParams,
@@ -886,6 +887,7 @@ import type {
     TraySetMinimizeToTrayResponse,
     TraySetTooltipResponse,
     TrayShowBalloonResponse,
+    UiGetSystemFontsResponse,
     UiHideNotificationResponse,
     UiShowContextMenuResponse,
     UiShowCustomMenuResponse,
@@ -1388,6 +1390,7 @@ export interface ApiMethodMap {
     "tray.setMinimizeToTray": [TraySetMinimizeToTrayParams, TraySetMinimizeToTrayResponse];
     "tray.setTooltip": [TraySetTooltipParams, TraySetTooltipResponse];
     "tray.showBalloon": [TrayShowBalloonParams, TrayShowBalloonResponse];
+    "ui.getSystemFonts": [UiGetSystemFontsParams, UiGetSystemFontsResponse];
     "ui.hideNotification": [UiHideNotificationParams, UiHideNotificationResponse];
     "ui.showContextMenu": [UiShowContextMenuParams, UiShowContextMenuResponse];
     "ui.showCustomMenu": [UiShowCustomMenuParams, UiShowCustomMenuResponse];

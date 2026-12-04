@@ -7335,6 +7335,21 @@ export interface TrayShowBalloonSuccess {
 export type TrayShowBalloonResponse = TrayShowBalloonSuccess | ApiFailure;
 
 /**
+ * Successful response from `ui.getSystemFonts`.
+ */
+export interface UiGetSystemFontsSuccess {
+    /** Always `true` here; a failed call resolves with `ApiFailure` instead. */
+    success: true;
+    /** Font family names. */
+    fonts: string[];
+}
+
+/**
+ * Response from `ui.getSystemFonts`: `UiGetSystemFontsSuccess`, or `ApiFailure` when the call failed.
+ */
+export type UiGetSystemFontsResponse = UiGetSystemFontsSuccess | ApiFailure;
+
+/**
  * Successful response from `ui.hideNotification`.
  */
 export interface UiHideNotificationSuccess {
@@ -9150,6 +9165,7 @@ export interface ApiResponseMap {
     "tray.setMinimizeToTray": TraySetMinimizeToTrayResponse;
     "tray.setTooltip": TraySetTooltipResponse;
     "tray.showBalloon": TrayShowBalloonResponse;
+    "ui.getSystemFonts": UiGetSystemFontsResponse;
     "ui.hideNotification": UiHideNotificationResponse;
     "ui.showContextMenu": UiShowContextMenuResponse;
     "ui.showCustomMenu": UiShowCustomMenuResponse;

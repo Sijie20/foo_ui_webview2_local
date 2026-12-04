@@ -4818,6 +4818,12 @@ export interface TrayShowBalloonParams {
 }
 
 /**
+ * Parameters for `ui.getSystemFonts`.
+ * List the available Windows font family names, sorted and deduplicated. Vertical aliases starting with `@` are omitted. Returns an empty list if enumeration fails.
+ */
+export type UiGetSystemFontsParams = Record<string, never>;
+
+/**
  * Parameters for `ui.hideNotification`.
  * Hide the balloon shown by `showNotification`; nothing to do when none was shown.
  */
@@ -6233,6 +6239,7 @@ export interface ApiParamsMap {
     "tray.setMinimizeToTray": TraySetMinimizeToTrayParams;
     "tray.setTooltip": TraySetTooltipParams;
     "tray.showBalloon": TrayShowBalloonParams;
+    "ui.getSystemFonts": UiGetSystemFontsParams;
     "ui.hideNotification": UiHideNotificationParams;
     "ui.showContextMenu": UiShowContextMenuParams;
     "ui.showCustomMenu": UiShowCustomMenuParams;

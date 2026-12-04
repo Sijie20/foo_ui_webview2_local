@@ -9,6 +9,11 @@
 #include "api/generated/DialogSchema.h"
 #include "api/generated/TaskbarSchema.h"
 #include "api/generated/TitleformatSchema.h"
+#include "api/generated/UiSchema.h"
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 
 using nlohmann::json;
 namespace tf = api::titleformat;
@@ -72,6 +77,32 @@ TEST(ApiSchemaResults, ScalarResultFieldsAreWritten) {
     dlg::ConfirmResult c;
     c.response = -1;
     EXPECT_EQ(ToJson(c), (json{{"response", -1}}));
+}
+
+TEST(ApiSchemaResults, SystemFontsMethodIsRegistered) {
+    EXPECT_STREQ(api::ui::GetSystemFontsParams::kMethod, "ui.getSystemFonts");
+
+    // The standalone test executable does not link the component's WindowApi.cpp.
+    const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path()
+        / "src" / "api" / "WindowApi.cpp";
+    std::ifstream source(sourcePath, std::ios::binary);
+    ASSERT_TRUE(source.is_open()) << sourcePath.string();
+    const std::string code((std::istreambuf_iterator<char>(source)), std::istreambuf_iterator<char>());
+    const auto registration = code.find("void RegisterWindowApi() {");
+    ASSERT_NE(registration, std::string::npos);
+    EXPECT_NE(code.find("api::RegisterApi(\"ui.getSystemFonts\", UiGetSystemFonts);", registration),
+              std::string::npos);
+}
+
+TEST(ApiSchemaResults, SystemFontsReturnsAStringArray) {
+    api::ui::GetSystemFontsResult result;
+    static_assert(std::is_same_v<decltype(result.fonts), std::vector<std::string>>);
+    EXPECT_EQ(api::Result<api::ui::GetSystemFontsResult>(result).ToJson(),
+              (json{{"success", true}, {"fonts", json::array()}}));
+
+    result.fonts = {"Arial", "Segoe UI"};
+    EXPECT_EQ(api::Result<api::ui::GetSystemFontsResult>(result).ToJson(),
+              (json{{"success", true}, {"fonts", json::array({"Arial", "Segoe UI"})}}));
 }
 
 TEST(ApiSchemaResults, ParamsNameTheirResultType) {

@@ -3,7 +3,7 @@
 The methods a page calls with `fb2k.invoke('namespace.method', params)`, by namespace. Events are listed in [Events API](./events.md). The SDK wraps these methods as `fb.*`; see [SDK namespaces](../sdk/namespaces.md).
 
 <!-- api-schema:begin index:namespaces -->
-475 methods in 43 namespaces.
+476 methods in 43 namespaces.
 
 | Namespace | Methods | Documented on |
 | --- | ---: | --- |
@@ -47,7 +47,7 @@ The methods a page calls with `fb2k.invoke('namespace.method', params)`, by name
 | `taskbar` | 5 | [Taskbar API](./taskbar.md) |
 | `titleformat` | 5 | [Titleformat API](./titleformat.md) |
 | `tray` | 16 | [Tray API](./tray.md) |
-| `ui` | 5 | [UI API](./ui.md) |
+| `ui` | 6 | [UI API](./ui.md) |
 | `webview` | 1 | [WebView API](./webview.md) |
 | `window` | 82 | [Window API](./window.md) |
 <!-- api-schema:end -->
