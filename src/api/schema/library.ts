@@ -70,6 +70,17 @@ export interface Api {
   getFieldValues(params: GetFieldValuesParams): GetFieldValuesResult;
 
   /**
+   * Group and count library tracks by any metadata tag, reading strictly from foobar2000's
+   * in-memory metadb cache (`metadb_handle::get_info_ref(info)`) with zero file reads and zero
+   * cloud hydration. Duplicate values within one track are deduplicated (`MetaValues` semantics)
+   * before counting. Tracks whose cache entry is missing or partial are counted under `unknown`
+   * rather than `missing`. Fails with `LIBRARY_DISABLED` when the library is disabled.
+   * @zh 按任意元数据字段对媒体库曲目分组计数（含缺失与空值统计），严格只读 foobar2000 内存 metadb 缓存（`metadb_handle::get_info_ref(info)`），零文件读取、零云盘水合；单轨内重复多值按 `MetaValues` 语义去重后再计数；缓存未命中或仅有部分信息的曲目单独计入 `unknown`，不归入 `missing`；媒体库未启用时以 `LIBRARY_DISABLED` 失败
+   * @effect read
+   */
+  countByField(params: CountByFieldParams): CountByFieldResult;
+
+  /**
    * The library's root folders. Only tracks that resolve to a stable local path count toward
    * the roots; `http://`, `file-relative://`, `unpack://`, `archive://` and similar ones are
    * counted in `skippedTracks`. The first call builds the index synchronously and later calls
@@ -405,6 +416,23 @@ interface LibraryValueCount {
   /**
    * Tracks carrying the value.
    * @zh 带有该取值的曲目总数
+   */
+  trackCount: Int;
+}
+
+/**
+ * One distinct value of a tag and the number of library tracks carrying it.
+ * @zh 标签单个去重取值及携带该取值的媒体库曲目数
+ */
+interface FieldCountEntry {
+  /**
+   * The distinct tag value.
+   * @zh 标签去重取值内容
+   */
+  value: string;
+  /**
+   * Number of distinct tracks carrying this value (deduplicated per track).
+   * @zh 携带该取值的去重曲目数（单轨内同值重复仅计一次）
    */
   trackCount: Int;
 }
@@ -858,6 +886,74 @@ interface GetFieldValuesResult {
    * @zh 请求传入的原样标签名称
    */
   field: string;
+}
+
+// ---- countByField ----
+
+interface CountByFieldParams {
+  /**
+   * Tag name to group by, such as `genre`, `mood`, `date` or `artist`.
+   * @zh 待分组计数的元数据标签名称（如 `genre`、`mood`、`date`、`artist`）
+   * @minLength 1
+   */
+  field: string;
+  /**
+   * Splits each tag value at this string, trimming spaces and tabs around each token, then
+   * deduplicates per track; empty takes each tag value whole.
+   * @zh 可选分隔符；非空时按此字符串拆分各标签值、裁剪首尾空白并在曲内去重，为空字符串时按整值去重统计
+   * @default ""
+   */
+  separator?: string;
+  /**
+   * Maximum number of distinct values to return in `values`; `0` returns only summary counts.
+   * @zh `values` 最多返回的不同取值条数；传 `0` 时仅返回汇总计数
+   * @default 200
+   * @minimum 0
+   */
+  limit?: Int;
+}
+
+interface CountByFieldResult {
+  /**
+   * The requested tag name, as given.
+   * @zh 请求传入的原样字段名称
+   */
+  field: string;
+  /**
+   * Total tracks evaluated (`counted + missing + unknown`).
+   * @zh 参与统计的媒体库曲目总数（恒等于 `counted + missing + unknown`）
+   */
+  total: Int;
+  /**
+   * Cached tracks carrying at least one non-empty value for `field`.
+   * @zh 缓存完整且该字段至少包含一个非空取值的曲目数
+   */
+  counted: Int;
+  /**
+   * Cached tracks confirmed to have no non-empty value for `field`.
+   * @zh 缓存完整且确认缺失该字段或取值全为空的曲目数
+   */
+  missing: Int;
+  /**
+   * Tracks whose metadb cache is missing, partial or invalid, and therefore cannot be classified.
+   * @zh metadb 缓存未命中、不完整（partial）或句柄无效而无法判定的曲目数
+   */
+  unknown: Int;
+  /**
+   * Distinct values ordered by `trackCount` descending, then `value` ascending, capped at `limit`.
+   * @zh 按 `trackCount` 降序（同数按 `value` 升序）排列的取值计数列表，受 `limit` 截断
+   */
+  values: FieldCountEntry[];
+  /**
+   * Whether `values` was truncated by `limit`.
+   * @zh 值清单是否因超过 `limit` 而被截断
+   */
+  truncated: boolean;
+  /**
+   * Hydration guarantee: always `"none"` (100% metadb cache, zero file reads).
+   * @zh 水合保证：恒为 `"none"`（100% 走 metadb 内存缓存，零文件读取）
+   */
+  hydration: 'none';
 }
 
 // ---- getRoots ----

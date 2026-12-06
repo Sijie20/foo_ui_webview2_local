@@ -648,6 +648,42 @@ const artists = await fb2k.invoke('library.getFieldValues', {
 });
 ```
 
+### library.countByField
+
+<!-- api-schema:begin library.countByField -->
+Group and count library tracks by any metadata tag, reading strictly from foobar2000's in-memory metadb cache (`metadb_handle::get_info_ref(info)`) with zero file reads and zero cloud hydration. Duplicate values within one track are deduplicated (`MetaValues` semantics) before counting. Tracks whose cache entry is missing or partial are counted under `unknown` rather than `missing`. Fails with `LIBRARY_DISABLED` when the library is disabled.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `field` | `string` | Yes | Tag name to group by, such as `genre`, `mood`, `date` or `artist`. Must not be empty. |
+| `separator` | `string` | No | Splits each tag value at this string, trimming spaces and tabs around each token, then deduplicates per track; empty takes each tag value whole. Default: `""`. |
+| `limit` | `integer` | No | Maximum number of distinct values to return in `values`; `0` returns only summary counts. At least `0`. Default: `200`. |
+
+**Returns**
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `field` | `string` | The requested tag name, as given. |
+| `total` | `integer` | Total tracks evaluated (`counted + missing + unknown`). |
+| `counted` | `integer` | Cached tracks carrying at least one non-empty value for `field`. |
+| `missing` | `integer` | Cached tracks confirmed to have no non-empty value for `field`. |
+| `unknown` | `integer` | Tracks whose metadb cache is missing, partial or invalid, and therefore cannot be classified. |
+| `values` | `FieldCountEntry[]` | Distinct values ordered by `trackCount` descending, then `value` ascending, capped at `limit`. |
+| `values[].value` | `string` | The distinct tag value. |
+| `values[].trackCount` | `integer` | Number of distinct tracks carrying this value (deduplicated per track). |
+| `truncated` | `boolean` | Whether `values` was truncated by `limit`. |
+| `hydration` | `"none"` | Hydration guarantee: always `"none"` (100% metadb cache, zero file reads). |
+
+`success` is `true` on success. On failure the response is `{ success: false, error, code }`; see [Error codes](../reference/errors.md) for `code`.
+<!-- api-schema:end -->
+
+```js
+// Zero-hydration tag coverage & distribution from metadb cache only
+const mood = await fb2k.invoke('library.countByField', { field: 'mood', limit: 100 });
+if (mood.success === false) throw new Error(mood.error);
+console.log(mood.total, mood.counted, mood.missing, mood.unknown, mood.hydration);
+```
+
 ### library.getGenres
 
 <!-- api-schema:begin library.getGenres -->

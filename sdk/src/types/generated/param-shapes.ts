@@ -1359,6 +1359,16 @@ export const API_PARAM_SHAPES: { readonly [M in keyof ApiParamsMap]: ParamShape 
             "rootId"
         ]
     },
+    "library.countByField": {
+        "keys": {
+            "field": null,
+            "separator": null,
+            "limit": null
+        },
+        "required": [
+            "field"
+        ]
+    },
     "library.getAlbums": {
         "keys": {
             "sort": null,

@@ -2095,6 +2095,25 @@ export interface LibraryBrowseTreeParams {
 }
 
 /**
+ * Parameters for `library.countByField`.
+ * Group and count library tracks by any metadata tag, reading strictly from foobar2000's in-memory metadb cache (`metadb_handle::get_info_ref(info)`) with zero file reads and zero cloud hydration. Duplicate values within one track are deduplicated (`MetaValues` semantics) before counting. Tracks whose cache entry is missing or partial are counted under `unknown` rather than `missing`. Fails with `LIBRARY_DISABLED` when the library is disabled.
+ */
+export interface LibraryCountByFieldParams {
+    /** Tag name to group by, such as `genre`, `mood`, `date` or `artist`. */
+    field: string;
+    /**
+     * Splits each tag value at this string, trimming spaces and tabs around each token, then deduplicates per track; empty takes each tag value whole.
+     * @default ""
+     */
+    separator?: string;
+    /**
+     * Maximum number of distinct values to return in `values`; `0` returns only summary counts.
+     * @default 200
+     */
+    limit?: number;
+}
+
+/**
  * Parameters for `library.getAlbums`.
  * Albums of the whole library, grouped by album name plus album artist; tracks without an `album` tag are skipped. A complete list (`offset` 0, no `includeTracks`, every album within `limit`) is kept until the library changes, and a later call with the same `query`, `sort` and `includeCover` from `offset` 0 without `includeTracks` is answered from it. The grouping behind the list is kept the same way and shared with `library.getAlbumTracks`, so other calls do not read the library again either until it changes. With the library disabled it succeeds with no albums.
  */
@@ -6021,6 +6040,7 @@ export interface ApiParamsMap {
     "library.addToPlaylist": LibraryAddToPlaylistParams;
     "library.browseDirectory": LibraryBrowseDirectoryParams;
     "library.browseTree": LibraryBrowseTreeParams;
+    "library.countByField": LibraryCountByFieldParams;
     "library.getAlbums": LibraryGetAlbumsParams;
     "library.getAlbumTracks": LibraryGetAlbumTracksParams;
     "library.getAll": LibraryGetAllParams;

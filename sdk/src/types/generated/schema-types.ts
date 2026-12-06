@@ -958,6 +958,16 @@ export interface AlbumInfo {
 }
 
 /**
+ * One distinct value of a tag and the number of library tracks carrying it.
+ */
+export interface FieldCountEntry {
+    /** The distinct tag value. */
+    value: string;
+    /** Number of distinct tracks carrying this value (deduplicated per track). */
+    trackCount: number;
+}
+
+/**
  * One library root folder.
  */
 export interface LibraryRootInfo {

@@ -12,7 +12,7 @@ import type { JsonValue } from '../json.js';
 
 import type { ApiFailure } from '../responses.js';
 
-import type { AdvancedConfigItem, AlbumInfo, ArtistInfo, ArtworkAvailableEntry, ArtworkBatchRow, ArtworkFolderImage, ArtworkUrlRow, CloudPathState, ConfigComponentInfo, ConfigDspPreset, ConfigLibraryFilePattern, ConfigOutputDevice, ConfigPreferencesPage, ContainerAttachment, ContainerChapter, ContainerTrack, DiscoveryComponentInfo, DiscoveryContextMenuCommand, DiscoveryContextMenuTreeNode, DiscoveryDspEntryInfo, DiscoveryInputFormatType, DiscoveryMainMenuCommand, DiscoveryMainMenuGroup, DiscoveryOutputDeviceEntry, DiscoveryPreferencePageInfo, DiscoverySearchResult, DiscoveryServiceCounts, DiscoveryUIElementInfo, DspAvailableEntry, DspChainEntry, DspPresetEntry, EvalBatchRow, EvalFieldsBatchRow, JitNativeContextDetail, JitNativeEntry, JitNativeTrack, JitSessionDiscovery, JitSessionOperation, JitSessionSnapshot, KeyboardHotkey, LibraryDirectoryNodeInfo, LibraryRootInfo, LibraryTrack, LibraryTrackPartial, LibraryValueCount, MenuTreeNode, MetadataReadBatchItem, MetadataWriteBatchError, MetadataWriteLock, MetadataWritePreflight, OutputDevice, OutputEntry, PanelConfig, PcmDecodeState, PcmRuntimeState, PcmStreamState, PlaycountRow, PlaylistColumnDefinition, PlaylistGroupRun, PlaylistInfo, PlaylistTrack, PlaylistTrackPartial, PortInfo, QueueItem, RecentLibraryTrack, ReplayGainTrackInfo, SpectrumDebugSubscription, SpectrumDebugTarget, SystemApiInfo, SystemPluginInfo, Track, TrackTechnicalInfo, TrayMenuItem, WindowBackdropPolicyState, WindowInfo, WindowPopupBehaviorState } from './schema-types.js';
+import type { AdvancedConfigItem, AlbumInfo, ArtistInfo, ArtworkAvailableEntry, ArtworkBatchRow, ArtworkFolderImage, ArtworkUrlRow, CloudPathState, ConfigComponentInfo, ConfigDspPreset, ConfigLibraryFilePattern, ConfigOutputDevice, ConfigPreferencesPage, ContainerAttachment, ContainerChapter, ContainerTrack, DiscoveryComponentInfo, DiscoveryContextMenuCommand, DiscoveryContextMenuTreeNode, DiscoveryDspEntryInfo, DiscoveryInputFormatType, DiscoveryMainMenuCommand, DiscoveryMainMenuGroup, DiscoveryOutputDeviceEntry, DiscoveryPreferencePageInfo, DiscoverySearchResult, DiscoveryServiceCounts, DiscoveryUIElementInfo, DspAvailableEntry, DspChainEntry, DspPresetEntry, EvalBatchRow, EvalFieldsBatchRow, FieldCountEntry, JitNativeContextDetail, JitNativeEntry, JitNativeTrack, JitSessionDiscovery, JitSessionOperation, JitSessionSnapshot, KeyboardHotkey, LibraryDirectoryNodeInfo, LibraryRootInfo, LibraryTrack, LibraryTrackPartial, LibraryValueCount, MenuTreeNode, MetadataReadBatchItem, MetadataWriteBatchError, MetadataWriteLock, MetadataWritePreflight, OutputDevice, OutputEntry, PanelConfig, PcmDecodeState, PcmRuntimeState, PcmStreamState, PlaycountRow, PlaylistColumnDefinition, PlaylistGroupRun, PlaylistInfo, PlaylistTrack, PlaylistTrackPartial, PortInfo, QueueItem, RecentLibraryTrack, ReplayGainTrackInfo, SpectrumDebugSubscription, SpectrumDebugTarget, SystemApiInfo, SystemPluginInfo, Track, TrackTechnicalInfo, TrayMenuItem, WindowBackdropPolicyState, WindowInfo, WindowPopupBehaviorState } from './schema-types.js';
 
 /**
  * Successful response from `artwork.getAvailableArtwork`.
@@ -3095,6 +3095,35 @@ export interface LibraryBrowseTreeSuccess {
  * Response from `library.browseTree`: `LibraryBrowseTreeSuccess`, or `ApiFailure` when the call failed.
  */
 export type LibraryBrowseTreeResponse = LibraryBrowseTreeSuccess | ApiFailure;
+
+/**
+ * Successful response from `library.countByField`.
+ */
+export interface LibraryCountByFieldSuccess {
+    /** Always `true` here; a failed call resolves with `ApiFailure` instead. */
+    success: true;
+    /** The requested tag name, as given. */
+    field: string;
+    /** Total tracks evaluated (`counted + missing + unknown`). */
+    total: number;
+    /** Cached tracks carrying at least one non-empty value for `field`. */
+    counted: number;
+    /** Cached tracks confirmed to have no non-empty value for `field`. */
+    missing: number;
+    /** Tracks whose metadb cache is missing, partial or invalid, and therefore cannot be classified. */
+    unknown: number;
+    /** Distinct values ordered by `trackCount` descending, then `value` ascending, capped at `limit`. */
+    values: FieldCountEntry[];
+    /** Whether `values` was truncated by `limit`. */
+    truncated: boolean;
+    /** Hydration guarantee: always `"none"` (100% metadb cache, zero file reads). */
+    hydration: "none";
+}
+
+/**
+ * Response from `library.countByField`: `LibraryCountByFieldSuccess`, or `ApiFailure` when the call failed.
+ */
+export type LibraryCountByFieldResponse = LibraryCountByFieldSuccess | ApiFailure;
 
 /**
  * Successful response from `library.getAlbums`.
@@ -8941,6 +8970,7 @@ export interface ApiResponseMap {
     "library.addToPlaylist": LibraryAddToPlaylistResponse;
     "library.browseDirectory": LibraryBrowseDirectoryResponse;
     "library.browseTree": LibraryBrowseTreeResponse;
+    "library.countByField": LibraryCountByFieldResponse;
     "library.getAlbums": LibraryGetAlbumsResponse;
     "library.getAlbumTracks": LibraryGetAlbumTracksResponse;
     "library.getAll": LibraryGetAllResponse;

@@ -231,6 +231,7 @@
     <ClCompile Include="test_bridge_deferred.cpp" />
     <ClCompile Include="test_track_wire_snapshot.cpp" />
     <ClCompile Include="test_meta_value_ops.cpp" />
+    <ClCompile Include="test_library_field_agg.cpp" />
     <ClCompile Include="test_album_identity.cpp" />
     <ClCompile Include="test_user_data_migration.cpp" />
     <ClCompile Include="test_rating_select.cpp" />

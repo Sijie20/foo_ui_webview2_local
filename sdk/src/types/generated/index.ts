@@ -179,6 +179,7 @@ import type {
     LibraryAddToPlaylistParams,
     LibraryBrowseDirectoryParams,
     LibraryBrowseTreeParams,
+    LibraryCountByFieldParams,
     LibraryGetAlbumsParams,
     LibraryGetAlbumTracksParams,
     LibraryGetAllParams,
@@ -657,6 +658,7 @@ import type {
     LibraryAddToPlaylistResponse,
     LibraryBrowseDirectoryResponse,
     LibraryBrowseTreeResponse,
+    LibraryCountByFieldResponse,
     LibraryGetAlbumsResponse,
     LibraryGetAlbumTracksResponse,
     LibraryGetAllResponse,
@@ -1158,6 +1160,7 @@ export interface ApiMethodMap {
     "library.addToPlaylist": [LibraryAddToPlaylistParams, LibraryAddToPlaylistResponse];
     "library.browseDirectory": [LibraryBrowseDirectoryParams, LibraryBrowseDirectoryResponse];
     "library.browseTree": [LibraryBrowseTreeParams, LibraryBrowseTreeResponse];
+    "library.countByField": [LibraryCountByFieldParams, LibraryCountByFieldResponse];
     "library.getAlbums": [LibraryGetAlbumsParams, LibraryGetAlbumsResponse];
     "library.getAlbumTracks": [LibraryGetAlbumTracksParams, LibraryGetAlbumTracksResponse];
     "library.getAll": [LibraryGetAllParams, LibraryGetAllResponse];

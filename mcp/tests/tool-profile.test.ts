@@ -79,15 +79,17 @@ describe("resolveToolProfile", () => {
 });
 
 describe("filterToolsForProfile", () => {
-    it("passes through all 96 actions unchanged in dev profile", () => {
+    it("passes through all 97 actions unchanged in dev profile", () => {
         const filtered = filterToolsForProfile(bridgeTools, "dev");
         expect(filtered).toBe(bridgeTools);
         const allActions = filtered.flatMap((t) => Object.keys(t.actions));
-        expect(allActions).toHaveLength(96);
+        expect(allActions).toHaveLength(97);
         const trackRead = filtered.find((t) => t.name === "fb2k_track_read");
         expect(Object.keys(trackRead!.actions)).toHaveLength(9);
         expect(trackRead!.actions).toHaveProperty("metadata.readRaw");
         expect(trackRead!.actions).toHaveProperty("metadata.identity");
+        const libraryRead = filtered.find((t) => t.name === "fb2k_library_read");
+        expect(libraryRead!.actions).toHaveProperty("library.countByField");
     });
 
     it("prunes DEV_ONLY_ACTIONS from actions, enum, properties, and description in user profile without mutating source", () => {
@@ -95,10 +97,12 @@ describe("filterToolsForProfile", () => {
         expect(filtered).toHaveLength(bridgeTools.length);
 
         const allActions = filtered.flatMap((t) => Object.keys(t.actions));
-        expect(allActions).toHaveLength(96 - DEV_ONLY_ACTIONS.size);
+        expect(allActions).toHaveLength(97 - DEV_ONLY_ACTIONS.size);
         for (const devAction of DEV_ONLY_ACTIONS) {
             expect(allActions).not.toContain(devAction);
         }
+        const libraryRead = filtered.find((t) => t.name === "fb2k_library_read")!;
+        expect(libraryRead.actions).toHaveProperty("library.countByField");
 
         const trackRead = filtered.find((t) => t.name === "fb2k_track_read")!;
         expect(Object.keys(trackRead.actions)).toEqual([
@@ -269,7 +273,7 @@ describe("tools/list and callTool across profiles", () => {
         }
     });
 
-    it("dev profile includes page tools (and evaluate when enabled) plus all 96 bridge actions", async () => {
+    it("dev profile includes page tools (and evaluate when enabled) plus all 97 bridge actions", async () => {
         const h = await createProfileHarness({ profile: "dev", enableEval: true });
         try {
             const { tools } = await h.client.listTools();
@@ -284,7 +288,7 @@ describe("tools/list and callTool across profiles", () => {
                     const values = (t.inputSchema.properties?.action as { enum?: string[] })?.enum ?? [];
                     return sum + values.length;
                 }, 0);
-            expect(bridgeActionTotal).toBe(96);
+            expect(bridgeActionTotal).toBe(97);
 
             const trackRead = tools.find((t) => t.name === "fb2k_track_read");
             const actionEnum = (trackRead?.inputSchema.properties?.action as { enum?: string[] })?.enum;
