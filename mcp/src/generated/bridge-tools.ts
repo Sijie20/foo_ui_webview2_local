@@ -2672,7 +2672,7 @@ export const bridgeTools: readonly ToolDefinition[] = [
     },
     {
         "name": "fb2k_lyrics",
-        "description": "Read, check, and save track lyrics across embedded tags and sidecar files (.lrc/.txt). Saving shares the host write-lock registry and zero-hydration cloud write gate.\n\nPass one of these as `action`, with the parameters it lists; `?` marks an optional one.\n- lyrics.get(path?, filename?, source?, type?, format?): Read non-empty lyrics from embedded tags and/or sidecar files (.lrc/.txt) for a track\n- lyrics.exists(path, filename?): Check whether embedded lyrics tags or sidecar lyrics files exist for a track\n- lyrics.save(path, lyrics, target?, filename?, tagName?, format?, allowHydration?): Save lyrics to a sidecar file, embedded tag, or both (lock-guarded and cloud-hydration gated)",
+        "description": "Read, check, and save track lyrics across embedded tags and sidecar files (.lrc/.txt). Saving shares the host write-lock registry and zero-hydration cloud write gate.\n\nPass one of these as `action`, with the parameters it lists; `?` marks an optional one.\n- lyrics.get(path?, filename?, source?, type?, format?, allowOutsideMediaLibrary?): Read non-empty lyrics from embedded tags and/or sidecar files (.lrc/.txt) for a track\n- lyrics.exists(path, filename?, allowOutsideMediaLibrary?): Check whether embedded lyrics tags or sidecar lyrics files exist for a track\n- lyrics.save(path, lyrics, target?, filename?, tagName?, format?, allowHydration?, allowOutsideMediaLibrary?): Save lyrics to a sidecar file, embedded tag, or both (lock-guarded and cloud-hydration gated)",
         "annotations": {
             "readOnlyHint": false,
             "destructiveHint": true,
@@ -2726,6 +2726,10 @@ export const bridgeTools: readonly ToolDefinition[] = [
                         "txt",
                         "any"
                     ]
+                },
+                "allowOutsideMediaLibrary": {
+                    "type": "boolean",
+                    "description": "Whether to allow accessing lyrics for a track path outside the current instance's trusted media context (media library, playlists, watch folders, or profile/temp write whitelist). When `false`, paths outside the trusted media context fail with `PERMISSION_DENIED`. MCP injects profile-based defaults when omitted (`false` in `user`, `true` in `dev`); explicit values override."
                 },
                 "lyrics": {
                     "type": "string",
@@ -2791,6 +2795,9 @@ export const bridgeTools: readonly ToolDefinition[] = [
                                 "any"
                             ],
                             "default": "any"
+                        },
+                        "allowOutsideMediaLibrary": {
+                            "type": "boolean"
                         }
                     }
                 }
@@ -2805,6 +2812,9 @@ export const bridgeTools: readonly ToolDefinition[] = [
                         },
                         "filename": {
                             "type": "string"
+                        },
+                        "allowOutsideMediaLibrary": {
+                            "type": "boolean"
                         }
                     },
                     "required": [
@@ -2847,6 +2857,9 @@ export const bridgeTools: readonly ToolDefinition[] = [
                             "default": "lrc"
                         },
                         "allowHydration": {
+                            "type": "boolean"
+                        },
+                        "allowOutsideMediaLibrary": {
                             "type": "boolean"
                         }
                     },

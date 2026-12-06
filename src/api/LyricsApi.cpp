@@ -12,6 +12,7 @@
 #include "api/WriteLockRegistry.h"
 #include "api/generated/LyricsSchema.h"
 #include "domain/PathSecurity.h"
+#include "utils/PathExpansion.h"
 #include "utils/StringUtils.h"
 #include "utils/SubsongUtils.h"
 #include <array>
@@ -252,8 +253,40 @@ namespace {
         return lyrics_file_policy::BuildFileCandidates(context, Utf8ToWide(filename), format);
     }
 
-    bool CanReadLyricsFile(const fs::path& candidate) {
+    // Enforces trusted media context when allowOutsideMediaLibrary is false, reusing
+    // the exact PathExpansion::Expand + PathSecurity::ValidateMediaWriteAccess predicate
+    // used by metadata.write (BridgeCore.cpp ValidateSinglePath -> SecurityLevel::MediaWrite).
+    std::optional<api::Failure> CheckLyricsPathScope(const char* method,
+                                                     const std::string& path,
+                                                     bool allowOutsideMediaLibrary,
+                                                     bool isReadOperation) {
+        const auto decision = lyrics_file_policy::CheckLyricsPathScope(
+            method,
+            allowOutsideMediaLibrary,
+            [&](std::string& reasonOut) {
+                const std::wstring expanded = PathExpansion::Expand(path);
+                std::wstring pathError;
+                if (PathSecurity::Instance().ValidateMediaWriteAccess(expanded, pathError)) {
+                    return true;
+                }
+                reasonOut = WideToUtf8(pathError);
+                return false;
+            },
+            isReadOperation);
+        if (!decision.allowed) {
+            return api::Fail(decision.error, ApiErrorCode::PERMISSION_DENIED);
+        }
+        return std::nullopt;
+    }
+
+    bool CanReadLyricsFile(const fs::path& candidate,
+                           bool allowOutsideMediaLibrary,
+                           const std::wstring& contextAudioPath) {
         std::wstring pathError;
+        if (!allowOutsideMediaLibrary) {
+            return PathSecurity::Instance().ValidateMediaWriteAccess(
+                candidate.wstring(), pathError, contextAudioPath);
+        }
         return PathSecurity::Instance().ValidateMediaAccess(candidate.wstring(), pathError);
     }
 
@@ -289,8 +322,12 @@ namespace {
         return existing;
     }
 
-    void KeepReadableLyricsFiles(std::vector<fs::path>& candidates) {
-        std::erase_if(candidates, [](const fs::path& candidate) { return !CanReadLyricsFile(candidate); });
+    void KeepReadableLyricsFiles(std::vector<fs::path>& candidates,
+                                 bool allowOutsideMediaLibrary,
+                                 const std::wstring& contextAudioPath) {
+        std::erase_if(candidates, [&](const fs::path& candidate) {
+            return !CanReadLyricsFile(candidate, allowOutsideMediaLibrary, contextAudioPath);
+        });
     }
 
     // One lyrics.get call as it moves between the main thread and the media read queue.
@@ -300,9 +337,11 @@ namespace {
         std::string type;
         std::string format;
         std::string filename;
+        bool allowOutsideMediaLibrary = true;
         bool searchEmbedded = false;
         bool searchFiles = false;
         std::string nativePath;  // set when searchFiles
+        std::wstring contextAudioPath;  // native audio path without |subsong:N for sidecar scope check
         metadb_handle_ptr track;  // the tags come from it; invalid when they are not needed
         std::uint64_t cacheGeneration = 0;
         std::vector<fs::path> candidates;
@@ -356,7 +395,8 @@ namespace {
             return;
         }
         ContinueOnMainThread(responder, [lookup, responder] {
-            KeepReadableLyricsFiles(lookup->candidates);
+            KeepReadableLyricsFiles(lookup->candidates, lookup->allowOutsideMediaLibrary,
+                                    lookup->contextAudioPath);
             if (lookup->candidates.empty()) {
                 FinishLyricsGet(*lookup, responder);
                 return;
@@ -378,6 +418,7 @@ namespace {
             api::Send(responder, Answer(api::Fail(kInvalidFilenameError, ApiErrorCode::INVALID_PARAMS)));
             return;
         }
+        const bool allowOutsideMediaLibrary = p.allowOutsideMediaLibrary.value_or(true);
         lookup->path = p.path.value_or("");
         if (lookup->path.empty()) {
             metadb_handle_ptr track;
@@ -389,7 +430,15 @@ namespace {
             lookup->path = fb2k_paths::JoinSubsongPath(track->get_path(), track->get_subsong_index());
         }
 
-        lookup->cacheKey = json::array({p.source, p.type, p.format, lookup->filename}).dump();
+        if (auto refusal = CheckLyricsPathScope("lyrics.get", lookup->path, allowOutsideMediaLibrary,
+                                                /*isReadOperation=*/true)) {
+            api::Send(responder, Answer(std::move(*refusal)));
+            return;
+        }
+
+        lookup->allowOutsideMediaLibrary = allowOutsideMediaLibrary;
+        lookup->cacheKey = json::array({p.source, p.type, p.format, lookup->filename,
+                                        allowOutsideMediaLibrary}).dump();
         lyrics::GetResult cached;
         if (TryGetCachedLyricsResult(lookup->path, lookup->cacheKey, cached)) {
             api::Send(responder, Answer(std::move(cached)));
@@ -405,6 +454,9 @@ namespace {
         lookup->searchEmbedded = p.source == "embedded" || p.source == "any";
         lookup->searchFiles = (p.source == "file" || p.source == "any") &&
                               SubsongUtils::TryResolveNativeMediaPath(lookup->path, lookup->nativePath);
+        if (lookup->searchFiles) {
+            lookup->contextAudioPath = Utf8ToWide(ParseSubsongPath(lookup->nativePath).first);
+        }
         try {
             if (lookup->searchEmbedded) {
                 lookup->track = ResolveTrackHandle(lookup->path, "lyrics.get");
@@ -588,6 +640,12 @@ namespace {
         const std::string filename = p.filename.value_or("");
         if (!IsValidLyricsFilename(filename)) return api::Fail(kInvalidFilenameError, ApiErrorCode::INVALID_PARAMS);
         const bool allowHydration = p.allowHydration.value_or(false);
+        const bool allowOutsideMediaLibrary = p.allowOutsideMediaLibrary.value_or(true);
+
+        if (auto refusal = CheckLyricsPathScope("lyrics.save", p.path, allowOutsideMediaLibrary,
+                                                /*isReadOperation=*/false)) {
+            return *refusal;
+        }
 
         // Security context handed to the write gate. Its same-directory trust rule
         // takes the parent of this value; a "file://D:\..." string makes that throw
@@ -697,6 +755,12 @@ namespace {
             api::Send(responder, Answer(api::Fail(kInvalidFilenameError, ApiErrorCode::INVALID_PARAMS)));
             return;
         }
+        const bool allowOutsideMediaLibrary = p.allowOutsideMediaLibrary.value_or(true);
+        if (auto refusal = CheckLyricsPathScope("lyrics.exists", p.path, allowOutsideMediaLibrary,
+                                                /*isReadOperation=*/true)) {
+            api::Send(responder, Answer(std::move(*refusal)));
+            return;
+        }
 
         // ResolveTrackHandle and TryResolveNativeMediaPath are main-thread only.
         metadb_handle_ptr track;
@@ -705,9 +769,14 @@ namespace {
         } catch (const std::exception&) {}
         std::string nativePath;
         if (!SubsongUtils::TryResolveNativeMediaPath(p.path, nativePath)) nativePath.clear();
+        std::wstring contextAudioPath = nativePath.empty()
+            ? std::wstring{}
+            : Utf8ToWide(ParseSubsongPath(nativePath).first);
 
         api::RunOnMediaRead(responder, [responder, track, nativePath = std::move(nativePath),
-                                        filename = std::move(filename)] {
+                                        filename = std::move(filename),
+                                        allowOutsideMediaLibrary,
+                                        contextAudioPath = std::move(contextAudioPath)] {
             lyrics::ExistsResult result;
             result.exists = false;
             const metadb_info_container::ptr info = TryGetTrackInfo(track);
@@ -721,8 +790,10 @@ namespace {
                 api::Send(responder, Answer(std::move(result)));
                 return;
             }
-            ContinueOnMainThread(responder, [responder, files = std::move(files), result = std::move(result)]() mutable {
-                KeepReadableLyricsFiles(files);
+            ContinueOnMainThread(responder, [responder, files = std::move(files), result = std::move(result),
+                                             allowOutsideMediaLibrary,
+                                             contextAudioPath = std::move(contextAudioPath)]() mutable {
+                KeepReadableLyricsFiles(files, allowOutsideMediaLibrary, contextAudioPath);
                 for (const auto& file : files) {
                     result.sources.push_back("file:" + WideToUtf8(file.filename().wstring()));
                     result.exists = true;

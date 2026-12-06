@@ -341,9 +341,9 @@ npm start
 
 | Action | 参数 | 说明 |
 |--------|--------|-------------|
-| `lyrics.get` | `path?`, `filename?`, `source?`, `type?`, `format?` | 读取曲目的非空歌词文本（依次检索五种已知内嵌标签及音频同目录下的外挂歌词文件）；自动查找时，整文件单曲优先匹配音频同名文件并回退至 `<首个艺人值> - <曲名>`（子曲目仅匹配后者，未知容器结构自动跳过同名候选且不匹配序号分轨或镜像共享文件）；基于曲目路径、文件名与过滤参数缓存 1200 毫秒（文件写入成功或元数据变更自动失效缓存）；返回歌词中的非法 UTF-8 替换为 U+FFFD（不猜测字符编码且不改写源文件） |
-| `lyrics.exists` | `path`, `filename?` | 检测曲目关联的已知内嵌歌词标签与同目录下外挂歌词文件是否存在；文件探测规则与路径安全检查同 `lyrics.get`（不读取歌词实际文本内容，空标签或空文件仍计入存在） |
-| `lyrics.save` | `path`, `lyrics`, `target?`, `filename?`, `tagName?`, `format?`, `allowHydration?` | 将歌词保存至音频同目录下的外挂文件、音频内嵌元数据标签或同时写入两处；两类目标共用宿主写锁注册表并返回可由 `metadata.writeStatus` 轮询的 `requestId`（锁冲突时以 `WRITE_LOCKED` 及 `holder` 失败）。 |
+| `lyrics.get` | `path?`, `filename?`, `source?`, `type?`, `format?`, `allowOutsideMediaLibrary?` | 读取曲目的非空歌词文本（依次检索五种已知内嵌标签及音频同目录下的外挂歌词文件）；自动查找时，整文件单曲优先匹配音频同名文件并回退至 `<首个艺人值> - <曲名>`（子曲目仅匹配后者，未知容器结构自动跳过同名候选且不匹配序号分轨或镜像共享文件）；基于曲目路径、文件名与过滤参数缓存 1200 毫秒（文件写入成功或元数据变更自动失效缓存）；返回歌词中的非法 UTF-8 替换为 U+FFFD（不猜测字符编码且不改写源文件） |
+| `lyrics.exists` | `path`, `filename?`, `allowOutsideMediaLibrary?` | 检测曲目关联的已知内嵌歌词标签与同目录下外挂歌词文件是否存在；文件探测规则与路径安全检查同 `lyrics.get`（不读取歌词实际文本内容，空标签或空文件仍计入存在） |
+| `lyrics.save` | `path`, `lyrics`, `target?`, `filename?`, `tagName?`, `format?`, `allowHydration?`, `allowOutsideMediaLibrary?` | 将歌词保存至音频同目录下的外挂文件、音频内嵌元数据标签或同时写入两处；两类目标共用宿主写锁注册表并返回可由 `metadata.writeStatus` 轮询的 `requestId`（锁冲突时以 `WRITE_LOCKED` 及 `holder` 失败）。 |
 <!-- mcp-tools:end -->
 
 ### 页面工具

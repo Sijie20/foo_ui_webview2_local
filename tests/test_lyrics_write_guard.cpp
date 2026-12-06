@@ -1,6 +1,7 @@
 // test_lyrics_write_guard.cpp - 歌词外挂写锁（共用 WriteLockRegistry）、零水合防偷跑门禁与 Schema 单测
 #include "pch.h"
 #include "compat/fb2k_types.h"  // console:: stub: ApiResult.h / Schema headers pull in ErrorEnvelope.h
+#include "api/LyricsFilePolicy.h"
 #include "api/WriteCloudPreflight.h"
 #include "api/WriteLockRegistry.h"
 #include "api/generated/LyricsSchema.h"
@@ -8,6 +9,7 @@
 #include <array>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -215,4 +217,130 @@ TEST(LyricsWriteGuard, SchemaSaveParamsAndResultSupportAllowHydrationAndRequestI
     const json serialized = ToJson(fileResult);
     EXPECT_EQ(serialized["savedTo"], R"(D:\Music\a.lrc)");
     EXPECT_EQ(serialized["requestId"], 77);
+}
+
+TEST(LyricsPathScope, TrustedMediaContextPathAllowedForBothTrueAndFalse) {
+    int trustedChecks = 0;
+    const auto inLibrary = [&](std::string& /*reasonOut*/) {
+        ++trustedChecks;
+        return true;
+    };
+
+    for (const char* method : {"lyrics.get", "lyrics.exists", "lyrics.save"}) {
+        const bool isRead = std::string_view(method) != "lyrics.save";
+        const auto allowTrue = lyrics_file_policy::CheckLyricsPathScope(
+            method, /*allowOutsideMediaLibrary=*/true, inLibrary, isRead);
+        EXPECT_TRUE(allowTrue.allowed) << method;
+        EXPECT_TRUE(allowTrue.error.empty()) << method;
+
+        const auto allowFalse = lyrics_file_policy::CheckLyricsPathScope(
+            method, /*allowOutsideMediaLibrary=*/false, inLibrary, isRead);
+        EXPECT_TRUE(allowFalse.allowed) << method;
+        EXPECT_TRUE(allowFalse.error.empty()) << method;
+    }
+    // Only the three `allowOutsideMediaLibrary=false` checks consult the trusted-context predicate.
+    EXPECT_EQ(trustedChecks, 3);
+}
+
+TEST(LyricsPathScope, OutsideMediaLibraryDeniedWithPermissionDeniedWhenFalse) {
+    const std::string outsidePath = R"(C:\Users\alice\OneDrive\Music\secret.flac)";
+    const auto notInTrustedContext = [](std::string& reasonOut) {
+        // Mirrors PathSecurity::ValidateMediaWriteAccess error message for untrusted paths.
+        reasonOut = "Write access denied: path is not in trusted media context";
+        return false;
+    };
+
+    for (const char* method : {"lyrics.get", "lyrics.exists"}) {
+        const auto decision = lyrics_file_policy::CheckLyricsPathScope(
+            method, /*allowOutsideMediaLibrary=*/false, notInTrustedContext, /*isReadOperation=*/true);
+        ASSERT_FALSE(decision.allowed) << method;
+        const api::Failure failure = api::Fail(decision.error, ApiErrorCode::PERMISSION_DENIED);
+        EXPECT_EQ(failure.code, std::string(ApiErrorCode::PERMISSION_DENIED));
+        const json envelope = api::results::FailureToJson(failure);
+        EXPECT_FALSE(envelope["success"].get<bool>());
+        EXPECT_EQ(envelope["code"], "PERMISSION_DENIED");
+        EXPECT_EQ(envelope["error"],
+                  std::string(method) + ": path security denied for 'path': Access denied: path is not in trusted media context");
+        EXPECT_EQ(envelope["error"].get<std::string>().find(outsidePath), std::string::npos);
+    }
+
+    const auto saveDecision = lyrics_file_policy::CheckLyricsPathScope(
+        "lyrics.save", /*allowOutsideMediaLibrary=*/false, notInTrustedContext, /*isReadOperation=*/false);
+    ASSERT_FALSE(saveDecision.allowed);
+    const api::Failure saveFailure = api::Fail(saveDecision.error, ApiErrorCode::PERMISSION_DENIED);
+    EXPECT_EQ(saveFailure.code, std::string(ApiErrorCode::PERMISSION_DENIED));
+    EXPECT_EQ(saveFailure.error,
+              "lyrics.save: path security denied for 'path': Write access denied: path is not in trusted media context");
+}
+
+TEST(LyricsPathScope, OutsideMediaLibraryAllowedWhenTrueOrHostDefault) {
+    int trustedChecks = 0;
+    const auto notInTrustedContext = [&](std::string& reasonOut) {
+        ++trustedChecks;
+        reasonOut = "Write access denied: path is not in trusted media context";
+        return false;
+    };
+
+    for (const char* method : {"lyrics.get", "lyrics.exists", "lyrics.save"}) {
+        const bool isRead = std::string_view(method) != "lyrics.save";
+        const auto decision = lyrics_file_policy::CheckLyricsPathScope(
+            method, /*allowOutsideMediaLibrary=*/true, notInTrustedContext, isRead);
+        EXPECT_TRUE(decision.allowed) << method;
+        EXPECT_TRUE(decision.error.empty()) << method;
+    }
+    EXPECT_EQ(trustedChecks, 0);
+}
+
+TEST(LyricsPathScope, SchemaParamsParseAllowOutsideMediaLibraryAndDefaultTrueOnHost) {
+    std::string error;
+
+    // 1. lyrics.get
+    lyrics::GetParams getDefault;
+    ASSERT_TRUE(FromJson(json{{"path", R"(D:\Music\a.flac)"}}, getDefault, error)) << error;
+    EXPECT_FALSE(getDefault.allowOutsideMediaLibrary.has_value());
+    EXPECT_TRUE(getDefault.allowOutsideMediaLibrary.value_or(true));
+
+    lyrics::GetParams getFalse;
+    ASSERT_TRUE(FromJson(
+        json{{"path", R"(D:\Music\a.flac)"}, {"allowOutsideMediaLibrary", false}},
+        getFalse, error)) << error;
+    ASSERT_TRUE(getFalse.allowOutsideMediaLibrary.has_value());
+    EXPECT_FALSE(*getFalse.allowOutsideMediaLibrary);
+
+    lyrics::GetParams getTrue;
+    ASSERT_TRUE(FromJson(
+        json{{"path", R"(D:\Music\a.flac)"}, {"allowOutsideMediaLibrary", true}},
+        getTrue, error)) << error;
+    ASSERT_TRUE(getTrue.allowOutsideMediaLibrary.has_value());
+    EXPECT_TRUE(*getTrue.allowOutsideMediaLibrary);
+
+    // 2. lyrics.exists
+    lyrics::ExistsParams existsDefault;
+    ASSERT_TRUE(FromJson(json{{"path", R"(D:\Music\a.flac)"}}, existsDefault, error)) << error;
+    EXPECT_FALSE(existsDefault.allowOutsideMediaLibrary.has_value());
+    EXPECT_TRUE(existsDefault.allowOutsideMediaLibrary.value_or(true));
+
+    lyrics::ExistsParams existsFalse;
+    ASSERT_TRUE(FromJson(
+        json{{"path", R"(D:\Music\a.flac)"}, {"allowOutsideMediaLibrary", false}},
+        existsFalse, error)) << error;
+    ASSERT_TRUE(existsFalse.allowOutsideMediaLibrary.has_value());
+    EXPECT_FALSE(*existsFalse.allowOutsideMediaLibrary);
+
+    // 3. lyrics.save
+    lyrics::SaveParams saveDefault;
+    ASSERT_TRUE(FromJson(
+        json{{"path", R"(D:\Music\a.flac)"}, {"lyrics", "[00:01.00]Hello"}},
+        saveDefault, error)) << error;
+    EXPECT_FALSE(saveDefault.allowOutsideMediaLibrary.has_value());
+    EXPECT_TRUE(saveDefault.allowOutsideMediaLibrary.value_or(true));
+
+    lyrics::SaveParams saveFalse;
+    ASSERT_TRUE(FromJson(
+        json{{"path", R"(D:\Music\a.flac)"},
+             {"lyrics", "[00:01.00]Hello"},
+             {"allowOutsideMediaLibrary", false}},
+        saveFalse, error)) << error;
+    ASSERT_TRUE(saveFalse.allowOutsideMediaLibrary.has_value());
+    EXPECT_FALSE(*saveFalse.allowOutsideMediaLibrary);
 }

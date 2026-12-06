@@ -20,6 +20,7 @@
 | `source` | `"embedded" \| "file" \| "any"` | 否 | 歌词检索来源范围：`embedded`（仅内嵌标签）、`file`（仅外挂文件）或 `any`（按先内嵌后外挂顺序均检索）默认 `"any"`。 |
 | `type` | `"synced" \| "unsynced" \| "any"` | 否 | 歌词时间戳类型过滤：`synced`（仅带 LRC 时间戳的同步歌词）、`unsynced`（仅无时间戳歌词）或 `any`（不作过滤）默认 `"any"`。 |
 | `format` | `"lrc" \| "txt" \| "any"` | 否 | 自动查找外挂文件时匹配的扩展名（`any` 时优先遍历 `.lrc` 候选再匹配 `.txt` 候选；仅在自动查找生效，显式指定非空 `filename` 时忽略本参数）默认 `"any"`。 |
+| `allowOutsideMediaLibrary` | `boolean` | 否 | 是否允许读取当前实例受信任媒体上下文（媒体库、播放列表、媒体库监视目录或 profile/temp 写白名单）之外的曲目路径歌词；为 `false` 时，受信任媒体上下文外的路径复用 `metadata.write` 同一判据以 `PERMISSION_DENIED` 拒绝，且外挂候选文件亦受同一范围约束；宿主侧省略时默认 `true` 以保持兼容（MCP 侧按 profile 注入默认值：`user` 为 `false`，`dev` 为 `true`） |
 
 **返回值**
 
@@ -72,6 +73,7 @@ const syncedOnly = await fb.lyrics.get(undefined, { type: 'synced' });
 | --- | --- | --- | --- |
 | `path` | `string` | 是 | 目标曲目路径（支持使用 `\|subsong:N` 后缀指定子曲目）不能为空。 |
 | `filename` | `string` | 否 | 音频同目录下的精确外挂文件名（包含扩展名，非空时覆盖自动文件候选，仍检查内嵌标签，空字符串代表自动查找；文件名校验规则同 `lyrics.get`，非法格式以 `INVALID_PARAMS` 失败） |
+| `allowOutsideMediaLibrary` | `boolean` | 否 | 是否允许检测当前实例受信任媒体上下文（媒体库、播放列表、媒体库监视目录或 profile/temp 写白名单）之外的曲目路径歌词；为 `false` 时，受信任媒体上下文外的路径复用 `metadata.write` 同一判据以 `PERMISSION_DENIED` 拒绝，且外挂候选文件亦受同一范围约束；宿主侧省略时默认 `true` 以保持兼容（MCP 侧按 profile 注入默认值：`user` 为 `false`，`dev` 为 `true`） |
 
 **返回值**
 
@@ -112,6 +114,7 @@ const check = await fb.lyrics.exists('C:\\Music\\song.flac');
 | `tagName` | `string` | 否 | `embedded` 目标写入的元数据标签名称（写入时自动转为大写键名）默认 `"LYRICS"`。 |
 | `format` | `"lrc" \| "txt"` | 否 | 自动推导外挂文件名时使用的文件扩展名（显式指定非空 `filename` 时忽略本参数）默认 `"lrc"`。 |
 | `allowHydration` | `boolean` | 否 | 是否允许在保存歌词时触发云端占位/脱机文件水合（涵盖外挂写入省略 `filename` 时的音频探查、覆写云端外挂歌词文件或写入内嵌标签）；宿主侧省略时默认 `false`（MCP 侧按 profile 注入默认值：`user` 为 `false`，`dev` 为 `true`） |
+| `allowOutsideMediaLibrary` | `boolean` | 否 | 是否允许以当前实例受信任媒体上下文之外的曲目路径为保存目标；`lyrics.save` 本身已对 `path` 与外挂目标强制执行 `MediaWrite`（`ValidateMediaWriteAccess`），传入 `true` 保持既有写门禁行为，传入 `false` 同样以 `PERMISSION_DENIED` 拦截上下文外路径；宿主侧省略时默认 `true`（MCP 侧按 profile 注入默认值：`user` 为 `false`，`dev` 为 `true`） |
 
 **返回值**
 

@@ -208,9 +208,9 @@ Read, check, and save track lyrics across embedded tags and sidecar files (.lrc/
 
 | Action | Params | Description |
 |--------|--------|-------------|
-| [`lyrics.get`](../api/lyrics.md#lyrics-get) | `path?`, `filename?`, `source?`, `type?`, `format?` | Read non-empty lyrics from the five known lyrics tags, then files next to the audio. |
-| [`lyrics.exists`](../api/lyrics.md#lyrics-exists) | `path`, `filename?` | List the known lyrics tags and sidecar files that exist for a track. |
-| [`lyrics.save`](../api/lyrics.md#lyrics-save) | `path`, `lyrics`, `target?`, `filename?`, `tagName?`, `format?`, `allowHydration?` | Save lyrics to a sidecar file, an embedded tag, or both. |
+| [`lyrics.get`](../api/lyrics.md#lyrics-get) | `path?`, `filename?`, `source?`, `type?`, `format?`, `allowOutsideMediaLibrary?` | Read non-empty lyrics from the five known lyrics tags, then files next to the audio. |
+| [`lyrics.exists`](../api/lyrics.md#lyrics-exists) | `path`, `filename?`, `allowOutsideMediaLibrary?` | List the known lyrics tags and sidecar files that exist for a track. |
+| [`lyrics.save`](../api/lyrics.md#lyrics-save) | `path`, `lyrics`, `target?`, `filename?`, `tagName?`, `format?`, `allowHydration?`, `allowOutsideMediaLibrary?` | Save lyrics to a sidecar file, an embedded tag, or both. |
 <!-- mcp-tools:end -->
 
 ## Page tools

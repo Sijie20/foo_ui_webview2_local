@@ -17,6 +17,7 @@ List the known lyrics tags and sidecar files that exist for a track. File candid
 | --- | --- | --- | --- |
 | `path` | `string` | Yes | Track path; a `\|subsong:N` suffix selects a subsong. Must not be empty. |
 | `filename` | `string` | No | Exact file name, including any extension, next to the audio. Replaces the automatic file candidates; embedded tags are still checked. Empty means automatic lookup. The same Windows filename rules and `INVALID_PARAMS` failure as `lyrics.get` apply. |
+| `allowOutsideMediaLibrary` | `boolean` | No | Whether to allow checking lyrics for a track path outside the current instance's trusted media context (media library, playlists, library watch folders, or profile/temp write whitelist). When `false`, paths outside the trusted media context fail with `PERMISSION_DENIED` using the same predicate as `metadata.write`, and sidecar candidates are restricted to the same context. Omitted defaults to `true` on the host for backward compatibility (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`). |
 
 **Returns**
 
@@ -48,6 +49,7 @@ Read non-empty lyrics from the five known lyrics tags, then files next to the au
 | `source` | `"embedded" \| "file" \| "any"` | No | Where to look: the embedded tags, the sidecar files, or both in that order. Default: `"any"`. |
 | `type` | `"synced" \| "unsynced" \| "any"` | No | Keep only synced lyrics (with LRC timestamps) or only unsynced ones. Default: `"any"`. |
 | `format` | `"lrc" \| "txt" \| "any"` | No | Sidecar extension to try; `.lrc` candidates are tried before `.txt` with `any`. Applies to automatic sidecar lookup only; a non-empty `filename` takes precedence. Default: `"any"`. |
+| `allowOutsideMediaLibrary` | `boolean` | No | Whether to allow reading lyrics for a track path outside the current instance's trusted media context (media library, playlists, library watch folders, or profile/temp write whitelist). When `false`, paths outside the trusted media context fail with `PERMISSION_DENIED` using the same predicate as `metadata.write`, and sidecar candidates are restricted to the same context. Omitted defaults to `true` on the host for backward compatibility (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`). |
 
 **Returns**
 
@@ -87,6 +89,7 @@ Save lyrics to a sidecar file, an embedded tag, or both. Both targets share the 
 | `tagName` | `string` | No | Tag the `embedded` target writes. Default: `"LYRICS"`. |
 | `format` | `"lrc" \| "txt"` | No | Extension for the default sidecar name; ignored when `filename` is non-empty. Default: `"lrc"`. |
 | `allowHydration` | `boolean` | No | Whether to allow hydrating online-only / offline cloud placeholder files during lyrics save (including audio inspection when `filename` is omitted for the `file` target, overwriting a cloud sidecar file, or writing an embedded tag). Omitted defaults to `false` on the host (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`). |
+| `allowOutsideMediaLibrary` | `boolean` | No | Whether to allow targeting a track path outside the current instance's trusted media context. `lyrics.save` already enforces `MediaWrite` (`ValidateMediaWriteAccess`) on `path` and sidecar targets, so `true` preserves existing write-gate behavior and `false` enforces the same trusted media context boundary (`PERMISSION_DENIED`). Omitted defaults to `true` on the host (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`). |
 
 **Returns**
 

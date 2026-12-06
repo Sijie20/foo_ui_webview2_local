@@ -1538,7 +1538,8 @@ export const API_PARAM_SHAPES: { readonly [M in keyof ApiParamsMap]: ParamShape 
     "lyrics.exists": {
         "keys": {
             "path": null,
-            "filename": null
+            "filename": null,
+            "allowOutsideMediaLibrary": null
         },
         "required": [
             "path"
@@ -1550,7 +1551,8 @@ export const API_PARAM_SHAPES: { readonly [M in keyof ApiParamsMap]: ParamShape 
             "filename": null,
             "source": null,
             "type": null,
-            "format": null
+            "format": null,
+            "allowOutsideMediaLibrary": null
         }
     },
     "lyrics.save": {
@@ -1561,7 +1563,8 @@ export const API_PARAM_SHAPES: { readonly [M in keyof ApiParamsMap]: ParamShape 
             "filename": null,
             "tagName": null,
             "format": null,
-            "allowHydration": null
+            "allowHydration": null,
+            "allowOutsideMediaLibrary": null
         },
         "required": [
             "path",
