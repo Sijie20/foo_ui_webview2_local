@@ -78,6 +78,16 @@ interface GetParams {
    * @default "any"
    */
   format?: 'lrc' | 'txt' | 'any';
+  /**
+   * Whether to allow reading lyrics for a track path outside the current instance's trusted media
+   * context (media library, playlists, library watch folders, or profile/temp write whitelist).
+   * When `false`, paths outside the trusted media context fail with `PERMISSION_DENIED` using the
+   * same predicate as `metadata.write`, and sidecar candidates are restricted to the same context.
+   * Omitted defaults to `true` on the host for backward compatibility (MCP applies profile-based
+   * defaults: `false` in `user`, `true` in `dev`).
+   * @zh 是否允许读取当前实例受信任媒体上下文（媒体库、播放列表、媒体库监视目录或 profile/temp 写白名单）之外的曲目路径歌词；为 `false` 时，受信任媒体上下文外的路径复用 `metadata.write` 同一判据以 `PERMISSION_DENIED` 拒绝，且外挂候选文件亦受同一范围约束；宿主侧省略时默认 `true` 以保持兼容（MCP 侧按 profile 注入默认值：`user` 为 `false`，`dev` 为 `true`）
+   */
+  allowOutsideMediaLibrary?: boolean;
 }
 
 interface GetResult {
@@ -135,6 +145,16 @@ interface ExistsParams {
    * @zh 音频同目录下的精确外挂文件名（包含扩展名，非空时覆盖自动文件候选，仍检查内嵌标签，空字符串代表自动查找；文件名校验规则同 `lyrics.get`，非法格式以 `INVALID_PARAMS` 失败）
    */
   filename?: string;
+  /**
+   * Whether to allow checking lyrics for a track path outside the current instance's trusted media
+   * context (media library, playlists, library watch folders, or profile/temp write whitelist).
+   * When `false`, paths outside the trusted media context fail with `PERMISSION_DENIED` using the
+   * same predicate as `metadata.write`, and sidecar candidates are restricted to the same context.
+   * Omitted defaults to `true` on the host for backward compatibility (MCP applies profile-based
+   * defaults: `false` in `user`, `true` in `dev`).
+   * @zh 是否允许检测当前实例受信任媒体上下文（媒体库、播放列表、媒体库监视目录或 profile/temp 写白名单）之外的曲目路径歌词；为 `false` 时，受信任媒体上下文外的路径复用 `metadata.write` 同一判据以 `PERMISSION_DENIED` 拒绝，且外挂候选文件亦受同一范围约束；宿主侧省略时默认 `true` 以保持兼容（MCP 侧按 profile 注入默认值：`user` 为 `false`，`dev` 为 `true`）
+   */
+  allowOutsideMediaLibrary?: boolean;
 }
 
 interface ExistsResult {
@@ -200,6 +220,15 @@ interface SaveParams {
    * @zh 是否允许在保存歌词时触发云端占位/脱机文件水合（涵盖外挂写入省略 `filename` 时的音频探查、覆写云端外挂歌词文件或写入内嵌标签）；宿主侧省略时默认 `false`（MCP 侧按 profile 注入默认值：`user` 为 `false`，`dev` 为 `true`）
    */
   allowHydration?: boolean;
+  /**
+   * Whether to allow targeting a track path outside the current instance's trusted media context.
+   * `lyrics.save` already enforces `MediaWrite` (`ValidateMediaWriteAccess`) on `path` and sidecar
+   * targets, so `true` preserves existing write-gate behavior and `false` enforces the same
+   * trusted media context boundary (`PERMISSION_DENIED`). Omitted defaults to `true` on the host
+   * (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`).
+   * @zh 是否允许以当前实例受信任媒体上下文之外的曲目路径为保存目标；`lyrics.save` 本身已对 `path` 与外挂目标强制执行 `MediaWrite`（`ValidateMediaWriteAccess`），传入 `true` 保持既有写门禁行为，传入 `false` 同样以 `PERMISSION_DENIED` 拦截上下文外路径；宿主侧省略时默认 `true`（MCP 侧按 profile 注入默认值：`user` 为 `false`，`dev` 为 `true`）
+   */
+  allowOutsideMediaLibrary?: boolean;
 }
 
 interface SaveResult {

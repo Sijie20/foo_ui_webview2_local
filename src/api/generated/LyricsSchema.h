@@ -62,12 +62,13 @@ struct GetParams {
     std::string source = "any";
     std::string type = "any";
     std::string format = "any";
+    std::optional<bool> allowOutsideMediaLibrary{};
 };
 
 inline bool FromJson(const json& j, GetParams& out, std::string& error, const std::string& where) {
     api::params::Reader r(j, error, where);
     return r.IsObject()
-        && r.OnlyKeys({"path", "filename", "source", "type", "format"})
+        && r.OnlyKeys({"path", "filename", "source", "type", "format", "allowOutsideMediaLibrary"})
         && r.Optional("path", out.path)
         && r.MinLength("path", out.path, 1)
         && r.Optional("filename", out.filename)
@@ -76,7 +77,8 @@ inline bool FromJson(const json& j, GetParams& out, std::string& error, const st
         && r.Optional("type", out.type)
         && r.OneOf("type", out.type, {"synced", "unsynced", "any"})
         && r.Optional("format", out.format)
-        && r.OneOf("format", out.format, {"lrc", "txt", "any"});
+        && r.OneOf("format", out.format, {"lrc", "txt", "any"})
+        && r.Optional("allowOutsideMediaLibrary", out.allowOutsideMediaLibrary);
 }
 
 struct ExistsResult {
@@ -100,15 +102,17 @@ struct ExistsParams {
 
     std::string path{};
     std::optional<std::string> filename{};
+    std::optional<bool> allowOutsideMediaLibrary{};
 };
 
 inline bool FromJson(const json& j, ExistsParams& out, std::string& error, const std::string& where) {
     api::params::Reader r(j, error, where);
     return r.IsObject()
-        && r.OnlyKeys({"path", "filename"})
+        && r.OnlyKeys({"path", "filename", "allowOutsideMediaLibrary"})
         && r.Required("path", out.path)
         && r.MinLength("path", out.path, 1)
-        && r.Optional("filename", out.filename);
+        && r.Optional("filename", out.filename)
+        && r.Optional("allowOutsideMediaLibrary", out.allowOutsideMediaLibrary);
 }
 
 struct SaveResult {
@@ -155,12 +159,13 @@ struct SaveParams {
     std::string tagName = "LYRICS";
     std::string format = "lrc";
     std::optional<bool> allowHydration{};
+    std::optional<bool> allowOutsideMediaLibrary{};
 };
 
 inline bool FromJson(const json& j, SaveParams& out, std::string& error, const std::string& where) {
     api::params::Reader r(j, error, where);
     return r.IsObject()
-        && r.OnlyKeys({"path", "lyrics", "target", "filename", "tagName", "format", "allowHydration"})
+        && r.OnlyKeys({"path", "lyrics", "target", "filename", "tagName", "format", "allowHydration", "allowOutsideMediaLibrary"})
         && r.Required("path", out.path)
         && r.MinLength("path", out.path, 1)
         && r.Required("lyrics", out.lyrics)
@@ -171,7 +176,8 @@ inline bool FromJson(const json& j, SaveParams& out, std::string& error, const s
         && r.Optional("tagName", out.tagName)
         && r.Optional("format", out.format)
         && r.OneOf("format", out.format, {"lrc", "txt"})
-        && r.Optional("allowHydration", out.allowHydration);
+        && r.Optional("allowHydration", out.allowHydration)
+        && r.Optional("allowOutsideMediaLibrary", out.allowOutsideMediaLibrary);
 }
 
 }  // namespace api::lyrics

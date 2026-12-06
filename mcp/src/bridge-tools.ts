@@ -20,6 +20,8 @@ import type { InputSchema, SchemaProperty, ToolDefinition } from "./types.js";
 import {
     createGuardedWriteHandler,
     isGuardedWriteMethod,
+    isLyricsPathScopedMethod,
+    resolveAllowOutsideMediaLibrary,
     type WriteGuardOptions,
 } from "./write-guard.js";
 
@@ -125,7 +127,7 @@ function pruneDescriptionActionLines(description: string, removed: ReadonlySet<s
 
 /** Execution limits and write-guard overrides for bridge action handlers. */
 export interface ActionToolHandlerOptions extends ResultLimits {
-    /** Tool exposure profile; used by guarded writes to inject `allowHydration` defaults (`"user"` -> `false`, `"dev"` -> `true`). */
+    /** Tool exposure profile; injects profile-scoped defaults (`"user"` -> `false`, `"dev"` -> `true`) for `allowHydration` and lyrics `allowOutsideMediaLibrary`. */
     profile?: ToolProfile;
     /** Optional overrides for guarded metadata write polling and clock behavior. */
     writeGuard?: WriteGuardOptions;
@@ -221,9 +223,9 @@ export function createActionToolHandler(
     tool: ToolDefinition,
     options: ActionToolHandlerOptions = {}
 ): (args: Record<string, unknown>) => Promise<CallToolResult> {
-    const actions = new Map(Object.entries(tool.actions).map(([method, action]) => [method, {
-        schema: buildToolInputSchema(action.inputSchema),
-        call: isGuardedWriteMethod(method)
+    const actionProfile: ToolProfile = options.profile ?? "user";
+    const actions = new Map(Object.entries(tool.actions).map(([method, action]) => {
+        const baseCall = isGuardedWriteMethod(method)
             ? createGuardedWriteHandler(bridge, method, {
                 maxResponseChars: options.maxResponseChars,
                 ...(options.profile ? { profile: options.profile } : {}),
@@ -233,9 +235,19 @@ export function createActionToolHandler(
                 maxResponseChars: options.maxResponseChars,
                 maxImageBytes: options.maxImageBytes,
                 image: action.image,
-            }),
-        takes: describeParams(action.inputSchema),
-    }]));
+            });
+        const call = !isGuardedWriteMethod(method) && isLyricsPathScopedMethod(method)
+            ? (params: Record<string, unknown>) => baseCall({
+                ...params,
+                allowOutsideMediaLibrary: resolveAllowOutsideMediaLibrary(params, actionProfile),
+            })
+            : baseCall;
+        return [method, {
+            schema: buildToolInputSchema(action.inputSchema),
+            call,
+            takes: describeParams(action.inputSchema),
+        }];
+    }));
     return async (args) => {
         const { action, ...params } = args;
         const entry = typeof action === "string" ? actions.get(action) : undefined;

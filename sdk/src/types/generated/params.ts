@@ -2502,6 +2502,8 @@ export interface LyricsExistsParams {
     path: string;
     /** Exact file name, including any extension, next to the audio. Replaces the automatic file candidates; embedded tags are still checked. Empty means automatic lookup. The same Windows filename rules and `INVALID_PARAMS` failure as `lyrics.get` apply. */
     filename?: string;
+    /** Whether to allow checking lyrics for a track path outside the current instance's trusted media context (media library, playlists, library watch folders, or profile/temp write whitelist). When `false`, paths outside the trusted media context fail with `PERMISSION_DENIED` using the same predicate as `metadata.write`, and sidecar candidates are restricted to the same context. Omitted defaults to `true` on the host for backward compatibility (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`). */
+    allowOutsideMediaLibrary?: boolean;
 }
 
 /**
@@ -2528,6 +2530,8 @@ export interface LyricsGetParams {
      * @default "any"
      */
     format?: "lrc" | "txt" | "any";
+    /** Whether to allow reading lyrics for a track path outside the current instance's trusted media context (media library, playlists, library watch folders, or profile/temp write whitelist). When `false`, paths outside the trusted media context fail with `PERMISSION_DENIED` using the same predicate as `metadata.write`, and sidecar candidates are restricted to the same context. Omitted defaults to `true` on the host for backward compatibility (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`). */
+    allowOutsideMediaLibrary?: boolean;
 }
 
 /**
@@ -2555,6 +2559,8 @@ export interface LyricsSaveParams {
     format?: "lrc" | "txt";
     /** Whether to allow hydrating online-only / offline cloud placeholder files during lyrics save (including audio inspection when `filename` is omitted for the `file` target, overwriting a cloud sidecar file, or writing an embedded tag). Omitted defaults to `false` on the host (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`). */
     allowHydration?: boolean;
+    /** Whether to allow targeting a track path outside the current instance's trusted media context. `lyrics.save` already enforces `MediaWrite` (`ValidateMediaWriteAccess`) on `path` and sidecar targets, so `true` preserves existing write-gate behavior and `false` enforces the same trusted media context boundary (`PERMISSION_DENIED`). Omitted defaults to `true` on the host (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`). */
+    allowOutsideMediaLibrary?: boolean;
 }
 
 /**

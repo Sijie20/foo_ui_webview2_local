@@ -232,8 +232,15 @@ describe("覆盖表的限制", () => {
             "lyrics.exists",
             "lyrics.save",
         ]);
-        expect(keys("lyrics.get")).toEqual(["path", "filename", "source", "type", "format"]);
-        expect(keys("lyrics.exists")).toEqual(["path", "filename"]);
+        expect(keys("lyrics.get")).toEqual([
+            "path",
+            "filename",
+            "source",
+            "type",
+            "format",
+            "allowOutsideMediaLibrary",
+        ]);
+        expect(keys("lyrics.exists")).toEqual(["path", "filename", "allowOutsideMediaLibrary"]);
         expect(keys("lyrics.save")).toEqual([
             "path",
             "lyrics",
@@ -242,10 +249,14 @@ describe("覆盖表的限制", () => {
             "tagName",
             "format",
             "allowHydration",
+            "allowOutsideMediaLibrary",
         ]);
         expect(action("lyrics.exists").required).toEqual(["path"]);
         expect(action("lyrics.save").required).toEqual(["path", "lyrics"]);
         expect(property("lyrics.save", "allowHydration").default).toBeUndefined();
+        expect(property("lyrics.get", "allowOutsideMediaLibrary").default).toBeUndefined();
+        expect(property("lyrics.exists", "allowOutsideMediaLibrary").default).toBeUndefined();
+        expect(property("lyrics.save", "allowOutsideMediaLibrary").default).toBeUndefined();
         expect(property("lyrics.save", "format")).toMatchObject({
             type: "string",
             enum: ["lrc", "txt"],

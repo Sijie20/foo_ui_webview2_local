@@ -18,8 +18,11 @@ import {
     findLockConflicts,
     GUARDED_WRITE_METHODS,
     isGuardedWriteMethod,
+    isLyricsPathScopedMethod,
+    LYRICS_PATH_SCOPED_METHODS,
     normalizeWriteTargetPath,
     resolveAllowHydration,
+    resolveAllowOutsideMediaLibrary,
     type WriteGuardOptions,
 } from "../src/write-guard.js";
 
@@ -889,15 +892,17 @@ describe("fb2k_lyrics write-guard integration", () => {
         }
     });
 
-    it("keeps lyrics.get and lyrics.exists unguarded (no writeLocks/writeStatus, no allowHydration)", async () => {
+    it("keeps lyrics.get and lyrics.exists unguarded (no writeLocks/writeStatus, no allowHydration) while injecting allowOutsideMediaLibrary", async () => {
         const h = await createTrackWriteHarness(
             async (method, params) => {
                 if (method === "lyrics.get") {
                     expect(params).not.toHaveProperty("allowHydration");
+                    expect(params?.allowOutsideMediaLibrary).toBe(false);
                     return { success: true, data: { available: true, path: "D:\\Music\\a.flac", lyrics: "hi" } };
                 }
                 if (method === "lyrics.exists") {
                     expect(params).not.toHaveProperty("allowHydration");
+                    expect(params?.allowOutsideMediaLibrary).toBe(false);
                     return { success: true, data: { exists: true, sources: ["file:a.lrc"] } };
                 }
                 throw new Error(`unexpected method ${method}`);
@@ -917,6 +922,147 @@ describe("fb2k_lyrics write-guard integration", () => {
             });
             expect(existsRes.isError).not.toBe(true);
             expect(h.call.mock.calls.map(([m]) => m)).toEqual(["lyrics.get", "lyrics.exists"]);
+        } finally {
+            await h.close();
+        }
+    });
+
+    it("resolves allowOutsideMediaLibrary defaults by profile and honors explicit overrides", () => {
+        expect([...LYRICS_PATH_SCOPED_METHODS]).toEqual([
+            "lyrics.get",
+            "lyrics.exists",
+            "lyrics.save",
+        ]);
+        expect(isLyricsPathScopedMethod("lyrics.get")).toBe(true);
+        expect(isLyricsPathScopedMethod("lyrics.exists")).toBe(true);
+        expect(isLyricsPathScopedMethod("lyrics.save")).toBe(true);
+        expect(isLyricsPathScopedMethod("metadata.write")).toBe(false);
+
+        expect(resolveAllowOutsideMediaLibrary({}, "user")).toBe(false);
+        expect(resolveAllowOutsideMediaLibrary({}, "dev")).toBe(true);
+        expect(resolveAllowOutsideMediaLibrary({})).toBe(false);
+        expect(resolveAllowOutsideMediaLibrary({ allowOutsideMediaLibrary: true }, "user")).toBe(true);
+        expect(resolveAllowOutsideMediaLibrary({ allowOutsideMediaLibrary: false }, "dev")).toBe(false);
+    });
+
+    it("injects profile allowOutsideMediaLibrary defaults (user->false, dev->true, explicit override) on lyrics.get, lyrics.exists, and lyrics.save", async () => {
+        expect(GUARDED_WRITE_METHODS.has("lyrics.save")).toBe(true);
+
+        const matrix: Array<{
+            profile: ToolProfile;
+            explicit?: boolean;
+            expected: boolean;
+        }> = [
+            { profile: "user", expected: false },
+            { profile: "dev", expected: true },
+            { profile: "user", explicit: true, expected: true },
+            { profile: "dev", explicit: false, expected: false },
+        ];
+
+        for (const tc of matrix) {
+            const label = `${tc.profile}:explicit=${String(tc.explicit)}`;
+            const clock = createFakeClock();
+            const captured = new Map<string, Record<string, unknown> | undefined>();
+            const h = await createTrackWriteHarness(
+                async (method, params) => {
+                    if (method === "lyrics.get") {
+                        captured.set(method, params);
+                        return { success: true, data: { available: false, path: "D:\\Music\\song.flac" } };
+                    }
+                    if (method === "lyrics.exists") {
+                        captured.set(method, params);
+                        return { success: true, data: { exists: false, sources: [] } };
+                    }
+                    if (method === "metadata.writeLocks") {
+                        return { success: true, data: { locks: [] } };
+                    }
+                    if (method === "lyrics.save") {
+                        captured.set(method, params);
+                        return { success: true, data: { savedTo: "D:\\Music\\song.lrc", requestId: 901 } };
+                    }
+                    if (method === "metadata.writeStatus") {
+                        return {
+                            success: true,
+                            data: { requestId: 901, phase: "applied", code: 0, status: "success" },
+                        };
+                    }
+                    throw new Error(`unexpected method ${method}`);
+                },
+                {
+                    profile: tc.profile,
+                    writeGuard: { now: clock.now, sleep: clock.sleep },
+                }
+            );
+            try {
+                const override = tc.explicit !== undefined ? { allowOutsideMediaLibrary: tc.explicit } : {};
+
+                const getRes = await h.client.callTool({
+                    name: "fb2k_lyrics",
+                    arguments: { action: "lyrics.get", path: "D:\\Music\\song.flac", ...override },
+                });
+                expect(getRes.isError, `${label}:get`).not.toBe(true);
+                expect(captured.get("lyrics.get")?.allowOutsideMediaLibrary, `${label}:get`).toBe(tc.expected);
+
+                const existsRes = await h.client.callTool({
+                    name: "fb2k_lyrics",
+                    arguments: { action: "lyrics.exists", path: "D:\\Music\\song.flac", ...override },
+                });
+                expect(existsRes.isError, `${label}:exists`).not.toBe(true);
+                expect(captured.get("lyrics.exists")?.allowOutsideMediaLibrary, `${label}:exists`).toBe(tc.expected);
+
+                const saveRes = await h.client.callTool({
+                    name: "fb2k_lyrics",
+                    arguments: {
+                        action: "lyrics.save",
+                        path: "D:\\Music\\song.flac",
+                        lyrics: "[00:01.00]Scoped",
+                        ...override,
+                    },
+                });
+                expect(saveRes.isError, `${label}:save`).toBe(false);
+                expect(captured.get("lyrics.save")?.allowOutsideMediaLibrary, `${label}:save`).toBe(tc.expected);
+                expect(captured.get("lyrics.save")?.allowHydration, `${label}:save-hydration`).toBe(
+                    tc.profile === "dev"
+                );
+                expect(h.call.mock.calls.map(([m]) => m), label).toEqual([
+                    "lyrics.get",
+                    "lyrics.exists",
+                    "metadata.writeLocks",
+                    "lyrics.save",
+                    "metadata.writeStatus",
+                ]);
+            } finally {
+                await h.close();
+            }
+        }
+    });
+
+    it("does not inject allowOutsideMediaLibrary into non-lyrics guarded writes", async () => {
+        const received: Array<Record<string, unknown> | undefined> = [];
+        const h = await createTrackWriteHarness(
+            async (method, params) => {
+                if (method === "metadata.write") {
+                    received.push(params);
+                    return { success: true, data: { dryRun: true, trackCount: 1 } };
+                }
+                throw new Error(`unexpected method ${method}`);
+            },
+            { profile: "user" }
+        );
+        try {
+            const res = await h.client.callTool({
+                name: "fb2k_track_write",
+                arguments: {
+                    action: "metadata.write",
+                    path: "D:\\Music\\song.flac",
+                    tags: { TITLE: "A" },
+                    dryRun: true,
+                },
+            });
+            expect(res.isError).not.toBe(true);
+            expect(received).toHaveLength(1);
+            expect(received[0]).not.toHaveProperty("allowOutsideMediaLibrary");
+            expect(received[0]?.allowHydration).toBe(false);
         } finally {
             await h.close();
         }

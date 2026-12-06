@@ -19,6 +19,13 @@ export const GUARDED_WRITE_METHODS: ReadonlySet<string> = new Set([
 /** Supported guarded metadata/lyrics write method names. */
 export type GuardedWriteMethod = "metadata.write" | "metadata.writeBatch" | "lyrics.save";
 
+/** Lyrics bridge methods that receive a profile-scoped default for `allowOutsideMediaLibrary`. */
+export const LYRICS_PATH_SCOPED_METHODS: ReadonlySet<string> = new Set([
+    "lyrics.get",
+    "lyrics.exists",
+    "lyrics.save",
+]);
+
 /** Default interval between `metadata.writeStatus` polls, in milliseconds. */
 export const DEFAULT_WRITE_POLL_INTERVAL_MS = 200;
 
@@ -62,6 +69,11 @@ export function isGuardedWriteMethod(method: string): method is GuardedWriteMeth
     return GUARDED_WRITE_METHODS.has(method);
 }
 
+/** Returns true when `method` receives a profile-scoped `allowOutsideMediaLibrary` default. */
+export function isLyricsPathScopedMethod(method: string): boolean {
+    return LYRICS_PATH_SCOPED_METHODS.has(method);
+}
+
 /**
  * Resolves the effective `allowHydration` flag sent to the host for a guarded write:
  * an explicit boolean argument always wins; when omitted, `"dev"` defaults to `true`
@@ -73,6 +85,21 @@ export function resolveAllowHydration(
 ): boolean {
     if (typeof params.allowHydration === "boolean") {
         return params.allowHydration;
+    }
+    return profile === "dev";
+}
+
+/**
+ * Resolves the effective `allowOutsideMediaLibrary` flag sent to the host for `lyrics.*`:
+ * an explicit boolean argument always wins; when omitted, `"dev"` defaults to `true`
+ * and `"user"` defaults to `false` (fail-closed).
+ */
+export function resolveAllowOutsideMediaLibrary(
+    params: Record<string, unknown>,
+    profile: ToolProfile = "user"
+): boolean {
+    if (typeof params.allowOutsideMediaLibrary === "boolean") {
+        return params.allowOutsideMediaLibrary;
     }
     return profile === "dev";
 }
@@ -173,6 +200,9 @@ export function createGuardedWriteHandler(
         const effectiveParams: Record<string, unknown> = {
             ...params,
             allowHydration: resolveAllowHydration(params, profile),
+            ...(isLyricsPathScopedMethod(method)
+                ? { allowOutsideMediaLibrary: resolveAllowOutsideMediaLibrary(params, profile) }
+                : {}),
         };
 
         if (effectiveParams.dryRun === true) {

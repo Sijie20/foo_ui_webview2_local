@@ -87,4 +87,40 @@ inline std::vector<std::filesystem::path> BuildFileCandidates(
     return candidates;
 }
 
+struct PathScopeDecision {
+    bool allowed = true;
+    std::string error;
+};
+
+// Evaluates the `allowOutsideMediaLibrary` path-scope gate for lyrics.* methods.
+// - `allowOutsideMediaLibrary == true` (host default): allows the path through to
+//   existing BridgeCore / PathSecurity checks without requiring trusted-media-context
+//   membership (preserves backward compatibility for themes and legacy callers).
+// - `allowOutsideMediaLibrary == false`: delegates to `isInTrustedMediaContext`,
+//   which in production calls PathSecurity::Instance().ValidateMediaWriteAccess (the
+//   same predicate enforced by metadata.write). Rejected paths fail with
+//   PERMISSION_DENIED and a BridgeCore-consistent message that never echoes the path.
+template <class TrustedContextCheck>
+inline PathScopeDecision CheckLyricsPathScope(std::string_view method,
+                                              bool allowOutsideMediaLibrary,
+                                              TrustedContextCheck&& isInTrustedMediaContext,
+                                              bool isReadOperation = true) {
+    if (allowOutsideMediaLibrary) {
+        return {true, {}};
+    }
+    std::string reason;
+    if (isInTrustedMediaContext(reason)) {
+        return {true, {}};
+    }
+    constexpr std::string_view kWritePrefix = "Write access denied:";
+    if (reason.empty()) {
+        reason = isReadOperation
+            ? "Access denied: path is not in trusted media context"
+            : "Write access denied: path is not in trusted media context";
+    } else if (isReadOperation && reason.starts_with(kWritePrefix)) {
+        reason.replace(0, kWritePrefix.size(), "Access denied:");
+    }
+    return {false, std::string(method) + ": path security denied for 'path': " + reason};
+}
+
 } // namespace lyrics_file_policy

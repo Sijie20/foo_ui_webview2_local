@@ -489,7 +489,8 @@
       "params": {
         "path": "Track path; a `|subsong:N` suffix selects a subsong. Required for `lyrics.exists` and `lyrics.save`; omitted in `lyrics.get` uses the playing track.",
         "filename": "Exact sidecar filename (including extension) next to the audio file; non-empty overrides automatic naming and ignores `format`. Must be a valid single Windows filename.",
-        "format": "Sidecar extension for automatic naming/lookup: `lrc`, `txt`, or `any` (`lyrics.get` only; `lyrics.save` accepts `lrc` or `txt`). Ignored when `filename` is non-empty."
+        "format": "Sidecar extension for automatic naming/lookup: `lrc`, `txt`, or `any` (`lyrics.get` only; `lyrics.save` accepts `lrc` or `txt`). Ignored when `filename` is non-empty.",
+        "allowOutsideMediaLibrary": "Whether to allow accessing lyrics for a track path outside the current instance's trusted media context (media library, playlists, watch folders, or profile/temp write whitelist). When `false`, paths outside the trusted media context fail with `PERMISSION_DENIED`. MCP injects profile-based defaults when omitted (`false` in `user`, `true` in `dev`); explicit values override."
       },
       "actions": {
         "lyrics.get": {
