@@ -13,10 +13,11 @@ import { errorResult, jsonResult } from "./tool-results.js";
 export const GUARDED_WRITE_METHODS: ReadonlySet<string> = new Set([
     "metadata.write",
     "metadata.writeBatch",
+    "lyrics.save",
 ]);
 
-/** Supported guarded metadata write method names. */
-export type GuardedWriteMethod = "metadata.write" | "metadata.writeBatch";
+/** Supported guarded metadata/lyrics write method names. */
+export type GuardedWriteMethod = "metadata.write" | "metadata.writeBatch" | "lyrics.save";
 
 /** Default interval between `metadata.writeStatus` polls, in milliseconds. */
 export const DEFAULT_WRITE_POLL_INTERVAL_MS = 200;
@@ -145,7 +146,7 @@ export function findLockConflicts(
 }
 
 /**
- * Wraps `metadata.write` or `metadata.writeBatch` in a deterministic safety sequence:
+ * Wraps `metadata.write`, `metadata.writeBatch`, or `lyrics.save` in a deterministic safety sequence:
  * 1. Inject profile-scoped default for `allowHydration` when omitted (`user` -> `false`, `dev` -> `true`).
  * 2. When `dryRun` is `true`, forward straight to the host for zero-hydration preflight without lock checks or status polling.
  * 3. Check `metadata.writeLocks`; abort with structured `WRITE_LOCKED` error on target conflict.
@@ -192,10 +193,12 @@ export function createGuardedWriteHandler(
         const locks = extractLocks(locksResult.data);
         const conflicts = findLockConflicts(targetPaths, locks);
         if (conflicts.length > 0) {
-            if (method === "metadata.write") {
+            if (method === "metadata.write" || method === "lyrics.save") {
                 return errorResult(formatBridgeFailure({
                     success: false,
-                    error: "Metadata file is locked for writing",
+                    error: method === "lyrics.save"
+                        ? "Lyrics target file is locked for writing"
+                        : "Metadata file is locked for writing",
                     code: "WRITE_LOCKED",
                     details: {
                         path: conflicts[0].path,
@@ -283,9 +286,33 @@ export function createGuardedWriteHandler(
     };
 }
 
+function targetsExternalLyricsFile(params: Record<string, unknown>): boolean {
+    if (!Array.isArray(params.target)) return true;
+    return params.target.some((entry) => entry === "file" || entry === "all");
+}
+
 function extractTargetPaths(method: GuardedWriteMethod, params: Record<string, unknown>): string[] {
     if (method === "metadata.write") {
         return typeof params.path === "string" ? [params.path] : [];
+    }
+    if (method === "lyrics.save") {
+        const paths: string[] = [];
+        if (typeof params.path === "string" && params.path.trim().length > 0) {
+            paths.push(params.path);
+            if (
+                targetsExternalLyricsFile(params) &&
+                typeof params.filename === "string" &&
+                params.filename.length > 0 &&
+                !/[\\/:]/.test(params.filename)
+            ) {
+                const normalizedAudio = normalizeWriteTargetPath(params.path);
+                const dir = normalizedAudio ? path.win32.dirname(normalizedAudio) : "";
+                if (dir && dir !== "." && dir !== normalizedAudio) {
+                    paths.push(path.win32.join(dir, params.filename));
+                }
+            }
+        }
+        return paths;
     }
     if (!Array.isArray(params.items)) return [];
     const paths: string[] = [];
@@ -308,6 +335,9 @@ function isUndispatchedNoOp(method: GuardedWriteMethod, receipt: Record<string, 
         if (receipt.dispatched === false) return true;
         if (receipt.dispatched !== true && receipt.note === "No tags to update") return true;
         return false;
+    }
+    if (method === "lyrics.save") {
+        return receipt.dispatched === false;
     }
     return receipt.successCount === 0;
 }

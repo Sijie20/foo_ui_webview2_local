@@ -79,17 +79,23 @@ describe("resolveToolProfile", () => {
 });
 
 describe("filterToolsForProfile", () => {
-    it("passes through all 97 actions unchanged in dev profile", () => {
+    it("passes through all 100 actions unchanged in dev profile", () => {
         const filtered = filterToolsForProfile(bridgeTools, "dev");
         expect(filtered).toBe(bridgeTools);
         const allActions = filtered.flatMap((t) => Object.keys(t.actions));
-        expect(allActions).toHaveLength(97);
+        expect(allActions).toHaveLength(100);
         const trackRead = filtered.find((t) => t.name === "fb2k_track_read");
         expect(Object.keys(trackRead!.actions)).toHaveLength(9);
         expect(trackRead!.actions).toHaveProperty("metadata.readRaw");
         expect(trackRead!.actions).toHaveProperty("metadata.identity");
         const libraryRead = filtered.find((t) => t.name === "fb2k_library_read");
         expect(libraryRead!.actions).toHaveProperty("library.countByField");
+        const lyricsTool = filtered.find((t) => t.name === "fb2k_lyrics");
+        expect(Object.keys(lyricsTool!.actions)).toEqual([
+            "lyrics.get",
+            "lyrics.exists",
+            "lyrics.save",
+        ]);
     });
 
     it("prunes DEV_ONLY_ACTIONS from actions, enum, properties, and description in user profile without mutating source", () => {
@@ -97,12 +103,18 @@ describe("filterToolsForProfile", () => {
         expect(filtered).toHaveLength(bridgeTools.length);
 
         const allActions = filtered.flatMap((t) => Object.keys(t.actions));
-        expect(allActions).toHaveLength(97 - DEV_ONLY_ACTIONS.size);
+        expect(allActions).toHaveLength(100 - DEV_ONLY_ACTIONS.size);
         for (const devAction of DEV_ONLY_ACTIONS) {
             expect(allActions).not.toContain(devAction);
         }
         const libraryRead = filtered.find((t) => t.name === "fb2k_library_read")!;
         expect(libraryRead.actions).toHaveProperty("library.countByField");
+        const lyricsTool = filtered.find((t) => t.name === "fb2k_lyrics")!;
+        expect(Object.keys(lyricsTool.actions)).toEqual([
+            "lyrics.get",
+            "lyrics.exists",
+            "lyrics.save",
+        ]);
 
         const trackRead = filtered.find((t) => t.name === "fb2k_track_read")!;
         expect(Object.keys(trackRead.actions)).toEqual([
@@ -223,7 +235,8 @@ describe("tools/list and callTool across profiles", () => {
             const names = tools.map((t) => t.name);
             expect(names).not.toContain(PAGE_INSPECT);
             expect(names).not.toContain(PAGE_EVALUATE);
-            expect(names).toHaveLength(10);
+            expect(names).toContain("fb2k_lyrics");
+            expect(names).toHaveLength(11);
 
             const trackRead = tools.find((t) => t.name === "fb2k_track_read");
             const actionEnum = (trackRead?.inputSchema.properties?.action as { enum?: string[] })?.enum;
@@ -273,14 +286,15 @@ describe("tools/list and callTool across profiles", () => {
         }
     });
 
-    it("dev profile includes page tools (and evaluate when enabled) plus all 97 bridge actions", async () => {
+    it("dev profile includes page tools (and evaluate when enabled) plus all 100 bridge actions", async () => {
         const h = await createProfileHarness({ profile: "dev", enableEval: true });
         try {
             const { tools } = await h.client.listTools();
             const names = tools.map((t) => t.name);
             expect(names).toContain(PAGE_INSPECT);
             expect(names).toContain(PAGE_EVALUATE);
-            expect(names).toHaveLength(12);
+            expect(names).toContain("fb2k_lyrics");
+            expect(names).toHaveLength(13);
 
             const bridgeActionTotal = tools
                 .filter((t) => t.name !== PAGE_INSPECT && t.name !== PAGE_EVALUATE)
@@ -288,7 +302,7 @@ describe("tools/list and callTool across profiles", () => {
                     const values = (t.inputSchema.properties?.action as { enum?: string[] })?.enum ?? [];
                     return sum + values.length;
                 }, 0);
-            expect(bridgeActionTotal).toBe(97);
+            expect(bridgeActionTotal).toBe(100);
 
             const trackRead = tools.find((t) => t.name === "fb2k_track_read");
             const actionEnum = (trackRead?.inputSchema.properties?.action as { enum?: string[] })?.enum;

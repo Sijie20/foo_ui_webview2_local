@@ -11,7 +11,7 @@
 把 `FB2K_READ_ONLY` 设为 `1` 或 `true` 时只注册只读工具。
 
 <!-- mcp-tools:begin -->
-**10 个 Bridge 工具**，覆盖 97 个宿主方法，按命名空间与是否改动东西分组；页面工具见下文。每个工具接收 `action`（要调用的宿主方法），该方法的参数与它并列传入。带 `?` 的参数可以省略；参数的类型、取值范围与默认值见各工具的输入 schema。
+**11 个 Bridge 工具**，覆盖 100 个宿主方法，按命名空间与是否改动东西分组；页面工具见下文。每个工具接收 `action`（要调用的宿主方法），该方法的参数与它并列传入。带 `?` 的参数可以省略；参数的类型、取值范围与默认值见各工具的输入 schema。
 
 ### `fb2k_playback_read`
 
@@ -199,6 +199,18 @@
 | [`rating.set`](../api/rating.md#rating-set) | `path?`, `rating`, `cueIndex?` | 设置指定曲目的星级评分（优先通过 foo_playcount 上下文菜单写入统计，菜单不可用时回退写入音频文件的 RATING 标签；省略 path 时优先为正在播放的曲目评分，无播放曲目时回退为当前活动播放列表的选中项，两者均无时返回 NO_ACTIVE_ITEM 失败）；回退写标签时，目标是含非 ASCII 标签文本的 WAV 则与 `metadata.write` 一样以 `NOT_SUPPORTED` 失败 |
 | [`metadata.embedArtwork`](../api/metadata.md#metadata-embedartwork) | `path`, `imageData`, `type?`, `target?`, `filename?` | 将封面图片写入音频文件内嵌标签、写为同目录下的独立图片文件或两处同时写入；指定单个目标时返回该目标的写入结果；同时指定两处目标时在 `results` 下分别列出各自状态，仅当两处写入均失败时整次调用以 `OPERATION_FAILED` 失败 |
 | [`metadata.removeEmbeddedArt`](../api/metadata.md#metadata-removeembeddedart) | `path`, `type?`, `removeAll?` | 从音频文件中移除内嵌的封面图片；支持按 `type` 删除指定类型，或在省略 `type` 及设置 `removeAll: true` 时全量清空；音频格式不受专辑封面编辑器支持时以 `NOT_SUPPORTED` 失败 |
+
+### `fb2k_lyrics`
+
+破坏性 · 3 个 action
+
+读取、检测与保存曲目歌词（涵盖内嵌标签与同目录外挂 .lrc/.txt 文件）；保存共用宿主写锁注册表与零水合云状态写门禁。
+
+| Action | 参数 | 说明 |
+|--------|--------|-------------|
+| [`lyrics.get`](../api/lyrics.md#lyrics-get) | `path?`, `filename?`, `source?`, `type?`, `format?` | 读取曲目的非空歌词文本（依次检索五种已知内嵌标签及音频同目录下的外挂歌词文件）；自动查找时，整文件单曲优先匹配音频同名文件并回退至 `<首个艺人值> - <曲名>`（子曲目仅匹配后者，未知容器结构自动跳过同名候选且不匹配序号分轨或镜像共享文件）；基于曲目路径、文件名与过滤参数缓存 1200 毫秒（文件写入成功或元数据变更自动失效缓存）；返回歌词中的非法 UTF-8 替换为 U+FFFD（不猜测字符编码且不改写源文件） |
+| [`lyrics.exists`](../api/lyrics.md#lyrics-exists) | `path`, `filename?` | 检测曲目关联的已知内嵌歌词标签与同目录下外挂歌词文件是否存在；文件探测规则与路径安全检查同 `lyrics.get`（不读取歌词实际文本内容，空标签或空文件仍计入存在） |
+| [`lyrics.save`](../api/lyrics.md#lyrics-save) | `path`, `lyrics`, `target?`, `filename?`, `tagName?`, `format?`, `allowHydration?` | 将歌词保存至音频同目录下的外挂文件、音频内嵌元数据标签或同时写入两处；两类目标共用宿主写锁注册表并返回可由 `metadata.writeStatus` 轮询的 `requestId`（锁冲突时以 `WRITE_LOCKED` 及 `holder` 失败）。 |
 <!-- mcp-tools:end -->
 
 ## 页面工具

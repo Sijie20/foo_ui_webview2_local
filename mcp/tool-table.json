@@ -482,6 +482,26 @@
           "description": "Remove embedded artwork from an audio file"
         }
       }
+    },
+    "fb2k_lyrics": {
+      "description": "Read, check, and save track lyrics across embedded tags and sidecar files (.lrc/.txt). Saving shares the host write-lock registry and zero-hydration cloud write gate.",
+      "zh": "读取、检测与保存曲目歌词（涵盖内嵌标签与同目录外挂 .lrc/.txt 文件）；保存共用宿主写锁注册表与零水合云状态写门禁。",
+      "params": {
+        "path": "Track path; a `|subsong:N` suffix selects a subsong. Required for `lyrics.exists` and `lyrics.save`; omitted in `lyrics.get` uses the playing track.",
+        "filename": "Exact sidecar filename (including extension) next to the audio file; non-empty overrides automatic naming and ignores `format`. Must be a valid single Windows filename.",
+        "format": "Sidecar extension for automatic naming/lookup: `lrc`, `txt`, or `any` (`lyrics.get` only; `lyrics.save` accepts `lrc` or `txt`). Ignored when `filename` is non-empty."
+      },
+      "actions": {
+        "lyrics.get": {
+          "description": "Read non-empty lyrics from embedded tags and/or sidecar files (.lrc/.txt) for a track"
+        },
+        "lyrics.exists": {
+          "description": "Check whether embedded lyrics tags or sidecar lyrics files exist for a track"
+        },
+        "lyrics.save": {
+          "description": "Save lyrics to a sidecar file, embedded tag, or both (lock-guarded and cloud-hydration gated)"
+        }
+      }
     }
   }
 }

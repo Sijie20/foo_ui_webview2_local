@@ -570,6 +570,7 @@
     <ClInclude Include="src\api\CloudApi.h" />
     <ClInclude Include="src\api\CloudState.h" />
     <ClInclude Include="src\api\WriteCloudPreflight.h" />
+    <ClInclude Include="src\api\WriteLockRegistry.h" />
     <ClInclude Include="src\api\ArtworkRequestParser.h" />
     <ClInclude Include="src\webview\ArtworkRequestLifecycle.h" />
     <ClInclude Include="src\webview\ArtworkRequestInstrumentation.h" />

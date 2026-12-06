@@ -2669,5 +2669,193 @@ export const bridgeTools: readonly ToolDefinition[] = [
                 }
             }
         }
+    },
+    {
+        "name": "fb2k_lyrics",
+        "description": "Read, check, and save track lyrics across embedded tags and sidecar files (.lrc/.txt). Saving shares the host write-lock registry and zero-hydration cloud write gate.\n\nPass one of these as `action`, with the parameters it lists; `?` marks an optional one.\n- lyrics.get(path?, filename?, source?, type?, format?): Read non-empty lyrics from embedded tags and/or sidecar files (.lrc/.txt) for a track\n- lyrics.exists(path, filename?): Check whether embedded lyrics tags or sidecar lyrics files exist for a track\n- lyrics.save(path, lyrics, target?, filename?, tagName?, format?, allowHydration?): Save lyrics to a sidecar file, embedded tag, or both (lock-guarded and cloud-hydration gated)",
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": true,
+            "idempotentHint": true,
+            "openWorldHint": false
+        },
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "description": "The host method to call. The tool description lists each one with the parameters it takes.",
+                    "enum": [
+                        "lyrics.get",
+                        "lyrics.exists",
+                        "lyrics.save"
+                    ]
+                },
+                "path": {
+                    "type": "string",
+                    "description": "Track path; a `|subsong:N` suffix selects a subsong. Required for `lyrics.exists` and `lyrics.save`; omitted in `lyrics.get` uses the playing track.",
+                    "minLength": 1
+                },
+                "filename": {
+                    "type": "string",
+                    "description": "Exact sidecar filename (including extension) next to the audio file; non-empty overrides automatic naming and ignores `format`. Must be a valid single Windows filename."
+                },
+                "source": {
+                    "type": "string",
+                    "description": "Where to look: the embedded tags, the sidecar files, or both in that order.",
+                    "enum": [
+                        "embedded",
+                        "file",
+                        "any"
+                    ]
+                },
+                "type": {
+                    "type": "string",
+                    "description": "Keep only synced lyrics (with LRC timestamps) or only unsynced ones.",
+                    "enum": [
+                        "synced",
+                        "unsynced",
+                        "any"
+                    ]
+                },
+                "format": {
+                    "type": "string",
+                    "description": "Sidecar extension for automatic naming/lookup: `lrc`, `txt`, or `any` (`lyrics.get` only; `lyrics.save` accepts `lrc` or `txt`). Ignored when `filename` is non-empty.",
+                    "enum": [
+                        "lrc",
+                        "txt",
+                        "any"
+                    ]
+                },
+                "lyrics": {
+                    "type": "string",
+                    "description": "Lyrics text to save.",
+                    "minLength": 1
+                },
+                "target": {
+                    "type": "array",
+                    "description": "Where to write: `file` (a sidecar next to the audio file), `embedded` (a tag in the file), or `all` for both; several entries write to each. Any other value fails with `INVALID_PARAMS`. Omitted means `file`.",
+                    "items": {
+                        "type": "string"
+                    },
+                    "minItems": 1
+                },
+                "tagName": {
+                    "type": "string",
+                    "description": "Tag the `embedded` target writes."
+                },
+                "allowHydration": {
+                    "type": "boolean",
+                    "description": "Whether to allow hydrating online-only / offline cloud placeholder files during lyrics save (including audio inspection when `filename` is omitted for the `file` target, overwriting a cloud sidecar file, or writing an embedded tag). Omitted defaults to `false` on the host (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`)."
+                }
+            },
+            "required": [
+                "action"
+            ]
+        },
+        "actions": {
+            "lyrics.get": {
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "filename": {
+                            "type": "string"
+                        },
+                        "source": {
+                            "type": "string",
+                            "enum": [
+                                "embedded",
+                                "file",
+                                "any"
+                            ],
+                            "default": "any"
+                        },
+                        "type": {
+                            "type": "string",
+                            "enum": [
+                                "synced",
+                                "unsynced",
+                                "any"
+                            ],
+                            "default": "any"
+                        },
+                        "format": {
+                            "type": "string",
+                            "enum": [
+                                "lrc",
+                                "txt",
+                                "any"
+                            ],
+                            "default": "any"
+                        }
+                    }
+                }
+            },
+            "lyrics.exists": {
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "filename": {
+                            "type": "string"
+                        }
+                    },
+                    "required": [
+                        "path"
+                    ]
+                }
+            },
+            "lyrics.save": {
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "lyrics": {
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "target": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            },
+                            "minItems": 1
+                        },
+                        "filename": {
+                            "type": "string"
+                        },
+                        "tagName": {
+                            "type": "string",
+                            "default": "LYRICS"
+                        },
+                        "format": {
+                            "type": "string",
+                            "enum": [
+                                "lrc",
+                                "txt"
+                            ],
+                            "default": "lrc"
+                        },
+                        "allowHydration": {
+                            "type": "boolean"
+                        }
+                    },
+                    "required": [
+                        "path",
+                        "lyrics"
+                    ]
+                }
+            }
+        }
     }
 ];

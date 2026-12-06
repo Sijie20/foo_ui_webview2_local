@@ -1,7 +1,12 @@
 ﻿#pragma once
 
 #include "BridgeCore.h"
+#include <cstdint>
 #include <string>
+
+namespace api::write_lock {
+class WriteLockRegistry;
+}
 
 // Register all metadata editing related APIs
 // metadata.write, metadata.writeBatch, metadata.embedArtwork, metadata.removeTag
@@ -15,6 +20,11 @@ void RegisterMetadataApi();
 
 // Exposed for sibling APIs (e.g., LyricsApi embedded tag writing)
 nlohmann::json MetadataWriteTags(const nlohmann::json& params);
+
+// Shared process-wide write lock registry and requestId generator
+// (reused by lyrics.save external .lrc writes and metadata.* writes).
+api::write_lock::WriteLockRegistry& SharedWriteLockRegistry();
+std::int64_t AllocateWriteRequestId();
 
 // 取消指定窗口发起的所有在飞探测 (popup 关闭时调用)
 void CancelAllProbesForWindow(const std::string& windowId);

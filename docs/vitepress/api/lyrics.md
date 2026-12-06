@@ -76,7 +76,7 @@ const { available, lyrics, synced } = res;
 ### lyrics.save
 
 <!-- api-schema:begin lyrics.save -->
-Save lyrics to a sidecar file, an embedded tag, or both. A file save invalidates the read cache; an embedded save dispatches an asynchronous write and metadata changes invalidate the cache. Without `filename`, verified single-track files use the audio stem; other tracks use `<first artist> - <title>`. Missing tags in the latter case fail that target with `INVALID_PARAMS`. Existing files are overwritten, so use distinct filenames when tracks have the same artist and title. With one target the result describes that write; with several, each outcome is under `results` and `OPERATION_FAILED` means all failed.
+Save lyrics to a sidecar file, an embedded tag, or both. Both targets share the host's write-lock registry and return a `requestId` pollable via `metadata.writeStatus`; a conflicting lock fails with `WRITE_LOCKED` and a `holder`. A file save invalidates the read cache; an embedded save dispatches an asynchronous write and metadata changes invalidate the cache. Without `filename`, verified single-track files use the audio stem and other tracks use `<first artist> - <title>` (missing tags fail that target with `INVALID_PARAMS`), and when `allowHydration` is `false` (the host default), online-only cloud placeholder audio files are refused with `CLOUD_HYDRATION_REQUIRED` and structured `details` before any audio read occurs. Existing files are overwritten, so use distinct filenames when tracks have the same artist and title. With one target the result describes that write; with several, each outcome is under `results` and `OPERATION_FAILED` means all failed.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -86,11 +86,13 @@ Save lyrics to a sidecar file, an embedded tag, or both. A file save invalidates
 | `filename` | `string` | No | Exact file name, including any extension, for the `file` target. A non-empty value replaces the derived name and ignores `format`; empty means the default name. The same Windows filename rules and `INVALID_PARAMS` failure as `lyrics.get` apply. |
 | `tagName` | `string` | No | Tag the `embedded` target writes. Default: `"LYRICS"`. |
 | `format` | `"lrc" \| "txt"` | No | Extension for the default sidecar name; ignored when `filename` is non-empty. Default: `"lrc"`. |
+| `allowHydration` | `boolean` | No | Whether to allow hydrating online-only / offline cloud placeholder files during lyrics save (including audio inspection when `filename` is omitted for the `file` target, overwriting a cloud sidecar file, or writing an embedded tag). Omitted defaults to `false` on the host (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`). |
 
 **Returns**
 
 | Field | Type | Description |
 | --- | --- | --- |
+| `requestId` | `integer` | Process-wide write request ID, pollable via `metadata.writeStatus`. Present for single-target saves (`file` or `embedded`) and multi-target saves (carrying the `embedded` target's ID when it succeeded, else the `file` target's ID). |
 | `savedTo` | `string` | Full path of the file written; present for a single `file` target. |
 | `dispatched` | `boolean` | `true` when a single `embedded` target dispatched the tag write; the final outcome arrives as `metadata:writeComplete`. |
 | `path` | `string` | The path as given; present for a single `embedded` target. |

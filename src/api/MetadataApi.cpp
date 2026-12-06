@@ -19,6 +19,7 @@
 #include "api/TagWriteGuard.h"
 #include "api/TypedApi.h"
 #include "api/WriteCloudPreflight.h"
+#include "api/WriteLockRegistry.h"
 #include "api/generated/MetadataSchema.h"
 #include "api/generated/RatingSchema.h"
 #include "domain/PathSecurity.h"
@@ -434,41 +435,11 @@ static SubsongParseResult ParseSubsongIndex(const std::string &path,
   }
 }
 
-struct FileIdentity {
-  std::string volumeSerial;
-  std::string fileId;
-  const char *errorMessage = nullptr;
-  DWORD win32Error = ERROR_SUCCESS;
-  bool notFound = false;
-};
-
-static FileIdentity ReadFileIdentity(const std::wstring &nativePath) {
-  FileIdentity result;
-  wil::unique_hfile file(::CreateFileW(nativePath.c_str(), FILE_READ_ATTRIBUTES,
-                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                     nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-  if (!file) {
-    result.win32Error = ::GetLastError();
-    result.errorMessage = "Failed to open media file";
-    result.notFound = result.win32Error == ERROR_FILE_NOT_FOUND ||
-                      result.win32Error == ERROR_PATH_NOT_FOUND;
-    return result;
-  }
-
-  FILE_ID_INFO info{};
-  if (!::GetFileInformationByHandleEx(file.get(), FileIdInfo, &info, sizeof(info))) {
-    result.win32Error = ::GetLastError();
-    result.errorMessage = "Failed to read file identity";
-    return result;
-  }
-
-  result.volumeSerial = std::format("{:016X}", info.VolumeSerialNumber);
-  result.fileId.reserve(32);
-  for (const auto byte : info.FileId.Identifier) {
-    result.fileId += std::format("{:02X}", static_cast<unsigned>(byte));
-  }
-  return result;
-}
+using api::write_lock::FileIdentity;
+using api::write_lock::ReadFileIdentity;
+using api::write_lock::WriteCompletionStatus;
+using api::write_lock::WriteLockRegistry;
+using api::write_lock::WriteTarget;
 
 api::Result<md::IdentityResult> MetadataIdentity(const md::IdentityParams &p) {
   try {
@@ -769,261 +740,24 @@ static std::int64_t NextWriteRequestId() {
   return static_cast<std::int64_t>(s_writeRequestId.fetch_add(1, std::memory_order_relaxed) + 1);
 }
 
-struct WriteTarget {
-  std::string path;
-  std::string handlePath;
-  int subsong;
-  std::string key;
-  std::string canonicalKey;
-};
-
 static WriteTarget MakeWriteTarget(const std::string &path, const metadb_handle_ptr &handle,
                                   const char *canonicalPath, int subsong) {
-  WriteTarget target{path, handle->get_path(), subsong, {}, {}};
   std::string nativePath;
   if (SubsongUtils::TryResolveNativeMediaPath(canonicalPath, nativePath)) {
-    auto widePath = Utf8ToWide(nativePath);
-    const auto identity = ReadFileIdentity(widePath);
-    if (!identity.errorMessage) {
-      target.key = "id:" + identity.volumeSerial + ":" + identity.fileId;
-    }
-    widePath = std::filesystem::path(widePath).lexically_normal().make_preferred().native();
-    ::CharLowerBuffW(widePath.data(), static_cast<DWORD>(widePath.size()));
-    target.canonicalKey = "path:" + WideToUtf8(widePath);
-  } else {
-    target.canonicalKey = std::string("path:") + canonicalPath;
+    return api::write_lock::MakeNativeFileWriteTarget(
+        path, Utf8ToWide(nativePath), handle->get_path(), subsong);
   }
-  if (target.key.empty()) {
-    target.key = target.canonicalKey;
-  }
+  WriteTarget target{path, handle->get_path(), subsong, {}, {}};
+  target.canonicalKey = std::string("path:") + canonicalPath;
+  target.key = target.canonicalKey;
   return target;
 }
 
-static const char *WriteCompletionStatus(unsigned code) {
-  return code == 0 ? "success" : code == 1 ? "aborted" : "error";
-}
+static void CALLBACK OnWriteRegistryTimer(HWND, UINT, UINT_PTR id, DWORD);
+static WriteLockRegistry s_writeRegistry(&OnWriteRegistryTimer);
 
-static double WriteTimestamp() {
-  return static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::system_clock::now().time_since_epoch()).count());
-}
-
-// Bridge handlers, update_info_async completion notifications and this timer all
-// run on foobar2000's main thread. Keep one registry for all WebViews.
-class WriteRegistry {
-public:
-  json Begin(std::int64_t requestId, std::span<const WriteTarget *const> targets,
-             bool batch) {
-    ExpireLocks();
-    json busy = json::array();
-    for (const auto *target : targets) {
-      const auto *held = FindLock(m_files, target->key);
-      if (!held) {
-        // Also cover an identity query that starts/stops succeeding at a path,
-        // or a tag writer replacing the file at that path before its callback.
-        held = FindLock(m_paths, target->canonicalKey);
-      }
-      if (held) {
-        const auto &holder = held->holder;
-        busy.push_back({{"path", target->path}, {"subsong", target->subsong},
-                        {"holder", {{"requestId", holder.requestId}, {"path", holder.path},
-                                    {"since", holder.since}, {"subsong", holder.subsong}}}});
-      }
-    }
-    if (!busy.empty() || targets.empty()) {
-      return busy;
-    }
-
-    Locks files, paths;
-    const auto began = Clock::now();
-    const auto since = WriteTimestamp();
-    for (const auto *target : targets) {
-      md::MetadataWriteLock holder;
-      holder.key = target->key;
-      holder.path = target->path;
-      holder.handlePath = target->handlePath;
-      holder.subsong = target->subsong;
-      holder.requestId = requestId;
-      holder.since = since;
-      Reserve(files, target->key, holder, began);
-      Reserve(paths, target->canonicalKey, holder, began);
-    }
-
-    HistoryEntry entry;
-    entry.requestId = requestId;
-    entry.began = began;
-    entry.dispatchedAt = since;
-    entry.remaining = targets.size();
-    if (!batch) {
-      entry.path = targets.front()->path;
-      entry.handlePath = targets.front()->handlePath;
-      entry.subsong = targets.front()->subsong;
-    }
-    m_history[m_next] = std::move(entry);
-    m_next = (m_next + 1) % m_history.size();
-
-    // All clashes were checked and both maps' nodes were allocated locally.
-    m_files.merge(files);
-    m_paths.merge(paths);
-    if (!m_timer) {
-      m_timer = ::SetTimer(nullptr, 0, 1000, &OnTimer);
-    }
-    return busy;
-  }
-
-  void Finish(const WriteTarget &target, std::int64_t requestId,
-              std::optional<unsigned> code) noexcept {
-    Release(m_files, target.key, requestId);
-    Release(m_paths, target.canonicalKey, requestId);
-    if (m_files.empty()) {
-      StopTimer();
-    }
-
-    auto *entry = FindStatus(requestId);
-    if (!entry) {
-      return;
-    }
-    if (code) {
-      entry->completedAt = WriteTimestamp();
-      if (!entry->code || CompletionRank(*code) > CompletionRank(*entry->code)) {
-        entry->code = code;
-      }
-    }
-    if (--entry->remaining == 0 && !entry->code) {
-      // Every dispatch threw before producing a callback.
-      *entry = {};
-    }
-  }
-
-  md::WriteStatusResult Status(std::int64_t requestId) {
-    md::WriteStatusResult result;
-    result.requestId = requestId;
-    const auto *entry = FindStatus(requestId);
-    if (!entry) {
-      result.phase = "unknown";
-      return result;
-    }
-    result.phase = "pending";
-    result.path = entry->path;
-    result.handlePath = entry->handlePath;
-    result.subsong = entry->subsong;
-    result.dispatchedAt = entry->dispatchedAt;
-    if (entry->remaining == 0) {
-      const auto code = *entry->code;
-      result.phase = code == 0 ? "applied" : code == 1 ? "cancelled" : "rejected";
-      result.code = code;
-      result.status = WriteCompletionStatus(code);
-      result.completedAt = entry->completedAt;
-    }
-    return result;
-  }
-
-  md::WriteLocksResult List() {
-    ExpireLocks();
-    md::WriteLocksResult result;
-    result.locks.reserve(m_files.size());
-    for (const auto &[key, active] : m_files) {
-      result.locks.push_back(active.holder);
-    }
-    return result;
-  }
-
-  void StopTimer() noexcept {
-    if (m_timer) {
-      ::KillTimer(nullptr, m_timer);
-      m_timer = 0;
-    }
-  }
-
-private:
-  using Clock = std::chrono::steady_clock;
-  static constexpr auto kLockLifetime = std::chrono::seconds(120);
-  static constexpr auto kHistoryLifetime = std::chrono::minutes(15);
-
-  struct Lock {
-    md::MetadataWriteLock holder;
-    Clock::time_point expires;
-    size_t remaining;
-  };
-  using Locks = std::map<std::string, Lock>;
-
-  struct HistoryEntry {
-    std::int64_t requestId = 0;
-    Clock::time_point began;
-    double dispatchedAt = 0;
-    size_t remaining = 0;
-    std::optional<std::string> path;
-    std::optional<std::string> handlePath;
-    std::optional<std::int64_t> subsong;
-    std::optional<unsigned> code;
-    std::optional<double> completedAt;
-  };
-
-  static int CompletionRank(unsigned code) {
-    return code > 1 ? 2 : static_cast<int>(code);
-  }
-
-  static const Lock *FindLock(const Locks &locks, const std::string &key) {
-    const auto it = locks.find(key);
-    return it == locks.end() ? nullptr : &it->second;
-  }
-
-  static void Reserve(Locks &locks, const std::string &key,
-                      const md::MetadataWriteLock &holder, Clock::time_point began) {
-    auto [it, inserted] = locks.try_emplace(key);
-    if (inserted) {
-      it->second = {holder, began + kLockLifetime, 0};
-    }
-    ++it->second.remaining;
-  }
-
-  static void Release(Locks &locks, const std::string &key, std::int64_t requestId) {
-    const auto it = locks.find(key);
-    // A late completion may arrive after this key has been reserved again.
-    if (it != locks.end() && it->second.holder.requestId == requestId &&
-        --it->second.remaining == 0) {
-      locks.erase(it);
-    }
-  }
-
-  HistoryEntry *FindStatus(std::int64_t requestId) {
-    if (requestId == 0) {
-      return nullptr;
-    }
-    const auto now = Clock::now();
-    for (auto &entry : m_history) {
-      if (entry.requestId == requestId && now - entry.began < kHistoryLifetime) {
-        return &entry;
-      }
-    }
-    return nullptr;
-  }
-
-  void ExpireLocks() {
-    const auto now = Clock::now();
-    const auto expired = [now](const auto &pair) { return pair.second.expires <= now; };
-    std::erase_if(m_files, expired);
-    std::erase_if(m_paths, expired);
-    if (m_files.empty()) {
-      StopTimer();
-    }
-  }
-
-  static void CALLBACK OnTimer(HWND, UINT, UINT_PTR id, DWORD);
-
-  Locks m_files;
-  Locks m_paths;
-  std::array<HistoryEntry, 512> m_history{};
-  size_t m_next = 0;
-  UINT_PTR m_timer = 0;
-};
-
-static WriteRegistry s_writeRegistry;
-
-void CALLBACK WriteRegistry::OnTimer(HWND, UINT, UINT_PTR id, DWORD) {
-  if (s_writeRegistry.m_timer == id) {
-    s_writeRegistry.ExpireLocks();
-  }
+static void CALLBACK OnWriteRegistryTimer(HWND, UINT, UINT_PTR id, DWORD) {
+  s_writeRegistry.OnTimerFired(id);
 }
 
 api::Result<md::WriteStatusResult> MetadataWriteStatus(const md::WriteStatusParams &p) {
@@ -2700,6 +2434,14 @@ nlohmann::json MetadataWriteTags(const nlohmann::json& params) {
     nlohmann::json j = api::results::Value(std::get<md::WriteResult>(written));
     j["success"] = true;
     return j;
+}
+
+api::write_lock::WriteLockRegistry& SharedWriteLockRegistry() {
+    return s_writeRegistry;
+}
+
+std::int64_t AllocateWriteRequestId() {
+    return NextWriteRequestId();
 }
 
 //==========================================================================

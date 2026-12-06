@@ -2532,7 +2532,7 @@ export interface LyricsGetParams {
 
 /**
  * Parameters for `lyrics.save`.
- * Save lyrics to a sidecar file, an embedded tag, or both. A file save invalidates the read cache; an embedded save dispatches an asynchronous write and metadata changes invalidate the cache. Without `filename`, verified single-track files use the audio stem; other tracks use `<first artist> - <title>`. Missing tags in the latter case fail that target with `INVALID_PARAMS`. Existing files are overwritten, so use distinct filenames when tracks have the same artist and title. With one target the result describes that write; with several, each outcome is under `results` and `OPERATION_FAILED` means all failed.
+ * Save lyrics to a sidecar file, an embedded tag, or both. Both targets share the host's write-lock registry and return a `requestId` pollable via `metadata.writeStatus`; a conflicting lock fails with `WRITE_LOCKED` and a `holder`. A file save invalidates the read cache; an embedded save dispatches an asynchronous write and metadata changes invalidate the cache. Without `filename`, verified single-track files use the audio stem and other tracks use `<first artist> - <title>` (missing tags fail that target with `INVALID_PARAMS`), and when `allowHydration` is `false` (the host default), online-only cloud placeholder audio files are refused with `CLOUD_HYDRATION_REQUIRED` and structured `details` before any audio read occurs. Existing files are overwritten, so use distinct filenames when tracks have the same artist and title. With one target the result describes that write; with several, each outcome is under `results` and `OPERATION_FAILED` means all failed.
  */
 export interface LyricsSaveParams {
     /** Track path the lyrics belong to; a `|subsong:N` suffix selects a subsong. */
@@ -2553,6 +2553,8 @@ export interface LyricsSaveParams {
      * @default "lrc"
      */
     format?: "lrc" | "txt";
+    /** Whether to allow hydrating online-only / offline cloud placeholder files during lyrics save (including audio inspection when `filename` is omitted for the `file` target, overwriting a cloud sidecar file, or writing an embedded tag). Omitted defaults to `false` on the host (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`). */
+    allowHydration?: boolean;
 }
 
 /**

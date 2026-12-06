@@ -101,7 +101,7 @@ const check = await fb.lyrics.exists('C:\\Music\\song.flac');
 将歌词文本保存至音频同目录下的外挂文件、音频内嵌元数据标签或同时写入两处。
 
 <!-- api-schema:begin lyrics.save -->
-将歌词保存至音频同目录下的外挂文件、音频内嵌元数据标签或同时写入两处；文件写入成功使读取缓存失效，内嵌标签写入采用异步派发并在元数据落盘后使缓存失效；省略 `filename` 时，整文件单曲使用音频同名文件，其余曲目使用 `<首个艺人值> - <曲名>`（缺少对应标签时该目标以 `INVALID_PARAMS` 失败）；目标文件存在时直接覆盖（同艺人同曲名的不同曲目应显式指定文件名以防覆盖冲突）；指定单个目标时直接返回该目标的写入状态，指定多个目标时在 `results` 下分别记录各自结果（仅当所有目标均失败时整次调用以 `OPERATION_FAILED` 失败）
+将歌词保存至音频同目录下的外挂文件、音频内嵌元数据标签或同时写入两处；两类目标共用宿主写锁注册表并返回可由 `metadata.writeStatus` 轮询的 `requestId`（锁冲突时以 `WRITE_LOCKED` 及 `holder` 失败）。文件写入成功使读取缓存失效，内嵌标签写入采用异步派发并在元数据落盘后使缓存失效；省略 `filename` 时，整文件单曲使用音频同名文件、其余曲目使用 `<首个艺人值> - <曲名>`（缺标签时以 `INVALID_PARAMS` 失败），且当 `allowHydration` 为 `false`（宿主默认）时，云端占位音频会在读取音频前即以 `CLOUD_HYDRATION_REQUIRED` 及结构化 `details` 被拒绝。目标文件存在时直接覆盖（同艺人同曲名的不同曲目应显式指定文件名以防覆盖冲突）；指定单个目标时直接返回该目标的写入状态，指定多个目标时在 `results` 下分别记录各自结果（仅当所有目标均失败时整次调用以 `OPERATION_FAILED` 失败）
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -111,11 +111,13 @@ const check = await fb.lyrics.exists('C:\\Music\\song.flac');
 | `filename` | `string` | 否 | `file` 目标写入的精确文件名（包含扩展名；非空时覆盖自动推导名称并忽略 `format`，空字符串代表采用默认命名；文件名校验规则同 `lyrics.get`，非法格式以 `INVALID_PARAMS` 失败） |
 | `tagName` | `string` | 否 | `embedded` 目标写入的元数据标签名称（写入时自动转为大写键名）默认 `"LYRICS"`。 |
 | `format` | `"lrc" \| "txt"` | 否 | 自动推导外挂文件名时使用的文件扩展名（显式指定非空 `filename` 时忽略本参数）默认 `"lrc"`。 |
+| `allowHydration` | `boolean` | 否 | 是否允许在保存歌词时触发云端占位/脱机文件水合（涵盖外挂写入省略 `filename` 时的音频探查、覆写云端外挂歌词文件或写入内嵌标签）；宿主侧省略时默认 `false`（MCP 侧按 profile 注入默认值：`user` 为 `false`，`dev` 为 `true`） |
 
 **返回值**
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
+| `requestId` | `integer` | 进程内写入请求编号，可通过 `metadata.writeStatus` 轮询终态；单目标（`file` 或 `embedded`）与多目标写入成功时均返回（多目标优先返回异步 `embedded` 目标的编号，否则返回 `file` 目标编号） |
 | `savedTo` | `string` | 写入的外挂歌词文件绝对路径（仅在单个 `file` 目标成功写入时返回） |
 | `dispatched` | `boolean` | 单个 `embedded` 目标是否成功派发后台标签写入（为 `true` 时最终写入结果通过 `metadata:writeComplete` 事件广播） |
 | `path` | `string` | 请求传入的原样曲目路径（仅在单个 `embedded` 目标时返回） |

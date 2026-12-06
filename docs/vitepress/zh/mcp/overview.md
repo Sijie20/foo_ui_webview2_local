@@ -54,6 +54,7 @@ C++ BridgeCore → foobar2000 SDK
 | `fb2k_queue_edit` | 破坏性 | 播放队列的一切改动 |
 | `fb2k_track_read` | 只读 | 曲目文件的标签、技术信息、评分与封面 |
 | `fb2k_track_write` | 破坏性 | 写入标签、评分与封面 |
+| `fb2k_lyrics` | 破坏性 | 读取、检测与保存曲目歌词（内嵌标签与外挂文件） |
 | `fb2k_page_inspect` | 只读 | 页面的截图、DOM 快照与控制台消息 |
 | `fb2k_page_evaluate` | 破坏性，条件注册 | 在页面里执行 JavaScript，仅在设置 `FB2K_ENABLE_EVAL` 时注册 |
 

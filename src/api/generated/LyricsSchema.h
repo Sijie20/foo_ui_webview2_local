@@ -112,8 +112,9 @@ inline bool FromJson(const json& j, ExistsParams& out, std::string& error, const
 }
 
 struct SaveResult {
-    static constexpr std::array<std::string_view, 10> kFields{{"savedTo", "dispatched", "path", "handlePath", "subsong", "tagsApplied", "tagsSet", "tagsRemoved", "note", "results"}};
+    static constexpr std::array<std::string_view, 11> kFields{{"requestId", "savedTo", "dispatched", "path", "handlePath", "subsong", "tagsApplied", "tagsSet", "tagsRemoved", "note", "results"}};
 
+    std::optional<std::int64_t> requestId{};
     std::optional<std::string> savedTo{};
     std::optional<bool> dispatched{};
     std::optional<std::string> path{};
@@ -128,6 +129,7 @@ struct SaveResult {
 
 inline json ToJson(const SaveResult& v) {
     json j = json::object();
+    api::results::Put(j, "requestId", v.requestId);
     api::results::Put(j, "savedTo", v.savedTo);
     api::results::Put(j, "dispatched", v.dispatched);
     api::results::Put(j, "path", v.path);
@@ -152,12 +154,13 @@ struct SaveParams {
     std::optional<std::string> filename{};
     std::string tagName = "LYRICS";
     std::string format = "lrc";
+    std::optional<bool> allowHydration{};
 };
 
 inline bool FromJson(const json& j, SaveParams& out, std::string& error, const std::string& where) {
     api::params::Reader r(j, error, where);
     return r.IsObject()
-        && r.OnlyKeys({"path", "lyrics", "target", "filename", "tagName", "format"})
+        && r.OnlyKeys({"path", "lyrics", "target", "filename", "tagName", "format", "allowHydration"})
         && r.Required("path", out.path)
         && r.MinLength("path", out.path, 1)
         && r.Required("lyrics", out.lyrics)
@@ -167,7 +170,8 @@ inline bool FromJson(const json& j, SaveParams& out, std::string& error, const s
         && r.Optional("filename", out.filename)
         && r.Optional("tagName", out.tagName)
         && r.Optional("format", out.format)
-        && r.OneOf("format", out.format, {"lrc", "txt"});
+        && r.OneOf("format", out.format, {"lrc", "txt"})
+        && r.Optional("allowHydration", out.allowHydration);
 }
 
 }  // namespace api::lyrics

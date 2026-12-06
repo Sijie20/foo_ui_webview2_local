@@ -16,6 +16,8 @@ import {
     DEFAULT_WRITE_POLL_BUDGET_MS,
     DEFAULT_WRITE_POLL_INTERVAL_MS,
     findLockConflicts,
+    GUARDED_WRITE_METHODS,
+    isGuardedWriteMethod,
     normalizeWriteTargetPath,
     resolveAllowHydration,
     type WriteGuardOptions,
@@ -674,6 +676,247 @@ describe("cloud preflight: allowHydration profile defaults, dryRun, and hydratio
             } finally {
                 await h.close();
             }
+        }
+    });
+});
+
+describe("fb2k_lyrics write-guard integration", () => {
+    it("includes lyrics.save in GUARDED_WRITE_METHODS", () => {
+        expect(GUARDED_WRITE_METHODS.has("lyrics.save")).toBe(true);
+        expect(isGuardedWriteMethod("lyrics.save")).toBe(true);
+        expect(isGuardedWriteMethod("lyrics.get")).toBe(false);
+        expect(isGuardedWriteMethod("lyrics.exists")).toBe(false);
+    });
+
+    it("wraps lyrics.save in writeLocks -> lyrics.save -> writeStatus and injects profile allowHydration defaults", async () => {
+        const cases: Array<{
+            profile: ToolProfile;
+            explicit?: boolean;
+            expectedAllowHydration: boolean;
+            target?: string[];
+        }> = [
+            { profile: "user", expectedAllowHydration: false },
+            { profile: "dev", expectedAllowHydration: true },
+            { profile: "user", explicit: true, expectedAllowHydration: true, target: ["file"] },
+            { profile: "dev", explicit: false, expectedAllowHydration: false, target: ["embedded"] },
+        ];
+
+        for (const tc of cases) {
+            const label = `${tc.profile}:explicit=${String(tc.explicit)}`;
+            const clock = createFakeClock();
+            let statusPolls = 0;
+            const receivedParams: Array<Record<string, unknown> | undefined> = [];
+            const h = await createTrackWriteHarness(
+                async (method, params) => {
+                    if (method === "metadata.writeLocks") return { success: true, data: { locks: [] } };
+                    if (method === "lyrics.save") {
+                        receivedParams.push(params);
+                        if (tc.target?.[0] === "embedded") {
+                            return {
+                                success: true,
+                                data: {
+                                    dispatched: true,
+                                    path: "D:\\Music\\song.flac",
+                                    requestId: 702,
+                                },
+                            };
+                        }
+                        return {
+                            success: true,
+                            data: {
+                                savedTo: "D:\\Music\\song.lrc",
+                                requestId: 701,
+                            },
+                        };
+                    }
+                    if (method === "metadata.writeStatus") {
+                        statusPolls += 1;
+                        if (tc.target?.[0] === "embedded" && statusPolls === 1) {
+                            return { success: true, data: { requestId: params?.requestId, phase: "pending" } };
+                        }
+                        return {
+                            success: true,
+                            data: { requestId: params?.requestId, phase: "applied", code: 0, status: "success" },
+                        };
+                    }
+                    throw new Error(`unexpected method ${method}`);
+                },
+                {
+                    profile: tc.profile,
+                    writeGuard: { now: clock.now, sleep: clock.sleep },
+                }
+            );
+            try {
+                const args: Record<string, unknown> = {
+                    action: "lyrics.save",
+                    path: "D:\\Music\\song.flac",
+                    lyrics: "[00:01.00]Hello",
+                };
+                if (tc.target) args.target = tc.target;
+                if (tc.explicit !== undefined) args.allowHydration = tc.explicit;
+
+                const res = await h.client.callTool({ name: "fb2k_lyrics", arguments: args });
+                expect(res.isError, label).toBe(false);
+                expect(receivedParams, label).toHaveLength(1);
+                expect(receivedParams[0]?.allowHydration, label).toBe(tc.expectedAllowHydration);
+
+                const parsed = JSON.parse(resultText(res));
+                expect(parsed.writeStatus.phase, label).toBe("applied");
+                expect(h.call.mock.calls[0]?.[0], label).toBe("metadata.writeLocks");
+                expect(h.call.mock.calls[1]?.[0], label).toBe("lyrics.save");
+                expect(h.call.mock.calls[2]?.[0], label).toBe("metadata.writeStatus");
+            } finally {
+                await h.close();
+            }
+        }
+    });
+
+    it("aborts lyrics.save with WRITE_LOCKED when audio path or explicit sidecar .lrc path is locked", async () => {
+        const audioHolder = {
+            key: "path:d:\\music\\song.flac",
+            path: "D:\\Music\\song.flac",
+            handlePath: "file://D:\\Music\\song.flac",
+            subsong: 0,
+            requestId: 801,
+            since: 1700000000000,
+        };
+        const sidecarHolder = {
+            key: "path:d:\\music\\custom.lrc",
+            path: "D:\\Music\\custom.lrc",
+            handlePath: "D:\\Music\\custom.lrc",
+            subsong: 0,
+            requestId: 802,
+            since: 1700000000100,
+        };
+
+        for (const tc of [
+            {
+                name: "audio-lock",
+                locks: [audioHolder],
+                args: { action: "lyrics.save", path: "D:\\Music\\song.flac", lyrics: "line" },
+                expectedHolderId: 801,
+            },
+            {
+                name: "sidecar-lock",
+                locks: [sidecarHolder],
+                args: {
+                    action: "lyrics.save",
+                    path: "D:\\Music\\song.flac",
+                    filename: "custom.lrc",
+                    lyrics: "line",
+                },
+                expectedHolderId: 802,
+            },
+        ]) {
+            const h = await createTrackWriteHarness(
+                async (method) => {
+                    if (method === "metadata.writeLocks") return { success: true, data: { locks: tc.locks } };
+                    throw new Error(`must not call ${method} on lock conflict`);
+                },
+                { profile: "user" }
+            );
+            try {
+                const res = await h.client.callTool({ name: "fb2k_lyrics", arguments: tc.args });
+                expect(res.isError, tc.name).toBe(true);
+                const body = resultText(res);
+                expect(body, tc.name).toContain("Code: WRITE_LOCKED");
+                expect(body, tc.name).toContain(String(tc.expectedHolderId));
+                expect(h.call.mock.calls.map(([m]) => m), tc.name).toEqual(["metadata.writeLocks"]);
+            } finally {
+                await h.close();
+            }
+        }
+    });
+
+    it("surfaces host CLOUD_HYDRATION_REQUIRED refusal on lyrics.save without polling writeStatus", async () => {
+        const details = {
+            stage: "preflight",
+            trackCount: 1,
+            fileCount: 1,
+            estimatedBytes: 25000000,
+            unknown: 0,
+            toHydrateTotal: 1,
+            truncated: false,
+            toHydrate: [
+                {
+                    path: "D:\\OneDrive\\song.flac",
+                    filePath: "D:\\OneDrive\\song.flac",
+                    trackCount: 1,
+                    estimatedBytes: 25000000,
+                    attrs: 0x00400000,
+                },
+            ],
+        };
+        const h = await createTrackWriteHarness(
+            async (method, params) => {
+                if (method === "metadata.writeLocks") return { success: true, data: { locks: [] } };
+                if (method === "lyrics.save") {
+                    expect(params?.allowHydration).toBe(false);
+                    return {
+                        success: false,
+                        error: "Target file is a cloud placeholder and requires hydration; pass allowHydration: true to proceed",
+                        code: "CLOUD_HYDRATION_REQUIRED",
+                        details,
+                    };
+                }
+                throw new Error(`unexpected method ${method}`);
+            },
+            { profile: "user" }
+        );
+        try {
+            const res = await h.client.callTool({
+                name: "fb2k_lyrics",
+                arguments: {
+                    action: "lyrics.save",
+                    path: "D:\\OneDrive\\song.flac",
+                    lyrics: "[00:01.00]No hydration",
+                },
+            });
+            expect(res.isError).toBe(true);
+            const body = resultText(res);
+            expect(body).toContain("Code: CLOUD_HYDRATION_REQUIRED");
+            const detailsMatch = /^Details:\s*(.+)$/m.exec(body);
+            expect(detailsMatch).not.toBeNull();
+            expect(JSON.parse(detailsMatch![1])).toEqual(details);
+            expect(h.call.mock.calls.map(([m]) => m)).toEqual([
+                "metadata.writeLocks",
+                "lyrics.save",
+            ]);
+        } finally {
+            await h.close();
+        }
+    });
+
+    it("keeps lyrics.get and lyrics.exists unguarded (no writeLocks/writeStatus, no allowHydration)", async () => {
+        const h = await createTrackWriteHarness(
+            async (method, params) => {
+                if (method === "lyrics.get") {
+                    expect(params).not.toHaveProperty("allowHydration");
+                    return { success: true, data: { available: true, path: "D:\\Music\\a.flac", lyrics: "hi" } };
+                }
+                if (method === "lyrics.exists") {
+                    expect(params).not.toHaveProperty("allowHydration");
+                    return { success: true, data: { exists: true, sources: ["file:a.lrc"] } };
+                }
+                throw new Error(`unexpected method ${method}`);
+            },
+            { profile: "user" }
+        );
+        try {
+            const getRes = await h.client.callTool({
+                name: "fb2k_lyrics",
+                arguments: { action: "lyrics.get", path: "D:\\Music\\a.flac" },
+            });
+            expect(getRes.isError).not.toBe(true);
+
+            const existsRes = await h.client.callTool({
+                name: "fb2k_lyrics",
+                arguments: { action: "lyrics.exists", path: "D:\\Music\\a.flac" },
+            });
+            expect(existsRes.isError).not.toBe(true);
+            expect(h.call.mock.calls.map(([m]) => m)).toEqual(["lyrics.get", "lyrics.exists"]);
+        } finally {
+            await h.close();
         }
     });
 });

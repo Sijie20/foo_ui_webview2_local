@@ -150,7 +150,7 @@ method, as compact JSON. `artwork.getCurrent` and `artwork.getForTrack` are the 
 cover comes back as an image, with the other fields as JSON.
 
 <!-- mcp-tools:begin -->
-**10 bridge tools** covering 97 host methods, grouped by namespace and by what they change; the page tools follow below. Each tool takes an `action`, the host method to call, and that method's parameters beside it. A parameter marked `?` is optional; types, ranges and defaults are in each tool's input schema.
+**11 bridge tools** covering 100 host methods, grouped by namespace and by what they change; the page tools follow below. Each tool takes an `action`, the host method to call, and that method's parameters beside it. A parameter marked `?` is optional; types, ranges and defaults are in each tool's input schema.
 
 ### `fb2k_playback_read`
 
@@ -338,6 +338,18 @@ Change track files: write tags to one file or many (a `null` value removes a tag
 | `rating.set` | `path?`, `rating`, `cueIndex?` | Set a track's rating through foo_playcount's context menu, or write the file's `RATING` tag when that menu is not available. |
 | `metadata.embedArtwork` | `path`, `imageData`, `type?`, `target?`, `filename?` | Write a picture into a track's tags, into an image file next to it, or both. |
 | `metadata.removeEmbeddedArt` | `path`, `type?`, `removeAll?` | Remove embedded pictures from a file: one type, or every picture when `type` is omitted or `removeAll` is set. |
+
+### `fb2k_lyrics`
+
+destructive · 3 actions
+
+Read, check, and save track lyrics across embedded tags and sidecar files (.lrc/.txt). Saving shares the host write-lock registry and zero-hydration cloud write gate.
+
+| Action | Params | Description |
+|--------|--------|-------------|
+| `lyrics.get` | `path?`, `filename?`, `source?`, `type?`, `format?` | Read non-empty lyrics from the five known lyrics tags, then files next to the audio. |
+| `lyrics.exists` | `path`, `filename?` | List the known lyrics tags and sidecar files that exist for a track. |
+| `lyrics.save` | `path`, `lyrics`, `target?`, `filename?`, `tagName?`, `format?`, `allowHydration?` | Save lyrics to a sidecar file, an embedded tag, or both. |
 <!-- mcp-tools:end -->
 
 ### Page tools
