@@ -1,5 +1,23 @@
 # 更新日志
 
+## v2.2.7（2026-12-07，本地）
+
+### 新功能
+
+- **受门禁保护的自动化桥接开关（[`webview.getAutomationStatus`](./api/webview.md#webview-getautomationstatus) / [`webview.setAutomationEnabled`](./api/webview.md#webview-setautomationenabled)）**：仅允许主窗口或宿主受管 DUI/CUI 面板中的本地模板调用，CDP 调试端口固定绑定 `127.0.0.1`。开启方向（`false` → `true`）须在可见且非最小化的主窗口内经原生二次确认并记录安全审计，关闭方向（`true` → `false`）免确认直通。
+- **零水合媒体库字段计数（[`library.countByField`](./api/library.md#library-countbyfield)）**：直接基于 foobar2000 缓存的元数据索引按字段分组计数，不触发云端占位文件水合。
+- **MCP 歌词工具（[`fb2k_lyrics`](./mcp/tools.md)）**：向 MCP 客户端暴露 `lyrics.get`、`lyrics.exists` 与 `lyrics.save`，与 `metadata.write*` 共用宿主写锁与零水合门禁。
+
+### 变更
+
+- **[`metadata.write*`](./api/metadata.md) 增加 `dryRun` 与 `CLOUD_HYDRATION_REQUIRED` 门禁**：`metadata.write` 与 `metadata.writeBatch` 支持 `dryRun` 预检，并在未显式允许水合时以 `CLOUD_HYDRATION_REQUIRED` 拦截仅在云端的文件。
+- **[`lyrics.*`](./api/lyrics.md) 增加 `allowOutsideMediaLibrary`**：支持限制歌词读写路径仅落在受信任的媒体库范围内。
+
+### 修复
+
+- **修复搜索等 MCP 工具结果截断产生非法 JSON**：超长结果改为 JSON 安全的结构化截断，避免从文本中间切断导致非法 JSON。
+- **后台/隐藏或最小化窗口禁止弹模态确认框**：`webview.setAutomationEnabled` 开启方向在弹框前校验 owner 窗口可见性与最小化状态，不可交互时直接返回 `PERMISSION_DENIED`，避免后台服务等场景卡住主线程。
+
 ## v2.2.2（2026-11-14，本地）
 
 ### 新功能

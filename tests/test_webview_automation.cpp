@@ -19,12 +19,14 @@ namespace {
 struct FakeAutomationEnv {
     bool configEnabled = false;
     bool activeThisProcess = false;
+    bool ownerInteractive = true;
     bool confirmAnswer = false;
     bool failPersist = false;
     std::string isoUtc = "2026-12-06T12:34:56Z";
     std::int64_t epochMs = 1796560496000;
 
     int writeCalls = 0;
+    int interactivityChecks = 0;
     int confirmCalls = 0;
     std::vector<std::string> confirmTemplates;
     std::vector<std::string> consoleLines;
@@ -39,6 +41,10 @@ struct FakeAutomationEnv {
             if (!failPersist) {
                 configEnabled = enabled;
             }
+        };
+        deps.isOwnerInteractive = [this]() {
+            ++interactivityChecks;
+            return ownerInteractive;
         };
         deps.confirmEnable = [this](const std::string& templateLabel) {
             ++confirmCalls;
@@ -324,6 +330,140 @@ TEST(WebviewAutomationSet, EmptyTemplateLabelFallsBackToUnknownAndPersistFailure
     EXPECT_EQ(env.confirmTemplates[0], "<unknown>");
     EXPECT_TRUE(env.consoleLines.empty());
     EXPECT_TRUE(env.auditRecords.empty());
+}
+
+// ============================================
+// Interactive owner gate (reject hidden/minimized/invalid owner on false -> true)
+// ============================================
+
+TEST(WebviewAutomationOwnerInteractivity, EvaluatesValidVisibleNonMinimizedStates) {
+    EXPECT_FALSE(automation::IsOwnerWindowInteractive({false, false, false}));
+    EXPECT_FALSE(automation::IsOwnerWindowInteractive({false, true, false}));
+    EXPECT_FALSE(automation::IsOwnerWindowInteractive({true, false, false}));
+    EXPECT_FALSE(automation::IsOwnerWindowInteractive({true, true, true}));
+    EXPECT_FALSE(automation::IsOwnerWindowInteractive({true, false, true}));
+    EXPECT_TRUE(automation::IsOwnerWindowInteractive({true, true, false}));
+}
+
+TEST(WebviewAutomationSet, RejectsEnableWhenOwnerNotInteractiveWithoutConfirmWriteOrAudit) {
+    const automation::CallerAccessInfo callers[] = {
+        MainDirCaller("fang-foobox"),
+        PanelDirCaller("fang-foobox"),
+    };
+
+    for (const auto& caller : callers) {
+        FakeAutomationEnv env;
+        env.configEnabled = false;
+        env.activeThisProcess = false;
+        env.ownerInteractive = false;
+        env.confirmAnswer = true;  // must never be reached
+
+        const json resp = automation::HandleSetAutomationEnabled(
+                              caller, true, env.MakeDeps())
+                              .ToJson();
+        EXPECT_FALSE(resp["success"].get<bool>());
+        EXPECT_EQ(resp["code"].get<std::string>(), ApiErrorCode::PERMISSION_DENIED);
+        EXPECT_NE(resp["error"].get<std::string>().find("visible"), std::string::npos);
+
+        EXPECT_EQ(env.interactivityChecks, 1);
+        EXPECT_EQ(env.confirmCalls, 0);
+        EXPECT_EQ(env.writeCalls, 0);
+        EXPECT_FALSE(env.configEnabled);
+        EXPECT_TRUE(env.consoleLines.empty());
+        EXPECT_TRUE(env.auditRecords.empty());
+    }
+
+    // Fail-closed: unset isOwnerInteractive callback also blocks enable before prompt.
+    {
+        FakeAutomationEnv env;
+        env.configEnabled = false;
+        env.confirmAnswer = true;
+        auto deps = env.MakeDeps();
+        deps.isOwnerInteractive = nullptr;
+
+        const json resp = automation::HandleSetAutomationEnabled(
+                              MainDirCaller("fang-foobox"), true, deps)
+                              .ToJson();
+        EXPECT_FALSE(resp["success"].get<bool>());
+        EXPECT_EQ(resp["code"].get<std::string>(), ApiErrorCode::PERMISSION_DENIED);
+        EXPECT_EQ(env.confirmCalls, 0);
+        EXPECT_EQ(env.writeCalls, 0);
+        EXPECT_FALSE(env.configEnabled);
+        EXPECT_TRUE(env.consoleLines.empty());
+        EXPECT_TRUE(env.auditRecords.empty());
+    }
+}
+
+TEST(WebviewAutomationSet, VisibleOwnerProceedsThroughConfirmationStub) {
+    {
+        FakeAutomationEnv env;
+        env.configEnabled = false;
+        env.ownerInteractive = true;
+        env.confirmAnswer = true;
+
+        const json resp = automation::HandleSetAutomationEnabled(
+                              MainDirCaller("fang-foobox"), true, env.MakeDeps())
+                              .ToJson();
+        EXPECT_TRUE(resp["success"].get<bool>());
+        EXPECT_TRUE(resp["changed"].get<bool>());
+        EXPECT_TRUE(resp["configEnabled"].get<bool>());
+        EXPECT_EQ(env.interactivityChecks, 1);
+        EXPECT_EQ(env.confirmCalls, 1);
+        EXPECT_EQ(env.writeCalls, 1);
+        EXPECT_EQ(env.consoleLines.size(), 1u);
+        EXPECT_EQ(env.auditRecords.size(), 1u);
+    }
+    {
+        FakeAutomationEnv env;
+        env.configEnabled = false;
+        env.ownerInteractive = true;
+        env.confirmAnswer = false;
+
+        const json resp = automation::HandleSetAutomationEnabled(
+                              MainDirCaller("fang-foobox"), true, env.MakeDeps())
+                              .ToJson();
+        EXPECT_FALSE(resp["success"].get<bool>());
+        EXPECT_EQ(resp["code"].get<std::string>(), ApiErrorCode::USER_CANCELED);
+        EXPECT_EQ(env.interactivityChecks, 1);
+        EXPECT_EQ(env.confirmCalls, 1);
+        EXPECT_EQ(env.writeCalls, 0);
+        EXPECT_FALSE(env.configEnabled);
+        EXPECT_TRUE(env.consoleLines.empty());
+        EXPECT_TRUE(env.auditRecords.empty());
+    }
+}
+
+TEST(WebviewAutomationSet, DisableBypassesOwnerInteractivityAndConfirmation) {
+    FakeAutomationEnv env;
+    env.configEnabled = true;
+    env.activeThisProcess = true;
+    env.ownerInteractive = false;
+    env.confirmAnswer = false;
+
+    const json statusResp = automation::HandleGetAutomationStatus(
+                                MainDirCaller("foobox"), env.MakeDeps())
+                                .ToJson();
+    EXPECT_TRUE(statusResp["success"].get<bool>());
+    EXPECT_TRUE(statusResp["configEnabled"].get<bool>());
+
+    const json resp = automation::HandleSetAutomationEnabled(
+                          MainDirCaller("foobox"), false, env.MakeDeps())
+                          .ToJson();
+    EXPECT_TRUE(resp["success"].get<bool>());
+    EXPECT_TRUE(resp["supported"].get<bool>());
+    EXPECT_TRUE(resp["changed"].get<bool>());
+    EXPECT_FALSE(resp["configEnabled"].get<bool>());
+    EXPECT_TRUE(resp["activeThisProcess"].get<bool>());
+
+    EXPECT_EQ(env.interactivityChecks, 0);
+    EXPECT_EQ(env.confirmCalls, 0);
+    EXPECT_EQ(env.writeCalls, 1);
+    EXPECT_FALSE(env.configEnabled);
+    EXPECT_EQ(env.consoleLines.size(), 1u);
+    ASSERT_EQ(env.auditRecords.size(), 1u);
+    const json audit = json::parse(env.auditRecords[0]);
+    EXPECT_TRUE(audit["oldEnabled"].get<bool>());
+    EXPECT_FALSE(audit["newEnabled"].get<bool>());
 }
 
 // ============================================

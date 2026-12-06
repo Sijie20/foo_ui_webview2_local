@@ -219,13 +219,43 @@ automation::CallerAccessInfo ResolveAutomationCaller(const CallerContext& caller
     return info;
 }
 
+// 判定 owner 窗口当前是否可承载原生模态确认框（有效、可见、非最小化）。
+// BackgroundService 等无可见窗口或最小化场景下拒绝弹框，避免模态框卡住主线程。
+bool IsInteractiveOwnerWindow(HWND ownerHwnd) {
+    if (!ownerHwnd || !IsWindow(ownerHwnd)) {
+        return false;
+    }
+    const automation::OwnerWindowState ownerState{
+        true,
+        IsWindowVisible(ownerHwnd) != FALSE,
+        IsIconic(ownerHwnd) != FALSE,
+    };
+    if (!automation::IsOwnerWindowInteractive(ownerState)) {
+        return false;
+    }
+    const HWND root = ::GetAncestor(ownerHwnd, GA_ROOT);
+    if (root && root != ownerHwnd) {
+        const automation::OwnerWindowState rootState{
+            IsWindow(root) != FALSE,
+            IsWindowVisible(root) != FALSE,
+            IsIconic(root) != FALSE,
+        };
+        if (!automation::IsOwnerWindowInteractive(rootState)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // 原生 Win32 二次确认框（仅在 false -> true 方向调用；默认按钮为取消，防误触/防重入）。
 bool ConfirmEnableAutomationNative(HWND ownerHwnd, const std::string& templateLabel) {
     static bool s_confirmDialogOpen = false;
     if (s_confirmDialogOpen) return false;
     ScopedBoolFlag guard(s_confirmDialogOpen);
 
-    HWND parent = (ownerHwnd && IsWindow(ownerHwnd)) ? ownerHwnd : core_api::get_main_window();
+    // 纵深防御：即使绕过策略层，也不对无效/不可见/最小化 owner 弹模态框。
+    if (!IsInteractiveOwnerWindow(ownerHwnd)) return false;
+    HWND parent = ownerHwnd;
     const std::wstring wideTemplate = ToWide(templateLabel);
 
     std::wstring content = TR("Template \"", "模板 “");
@@ -274,6 +304,7 @@ automation::AutomationDeps MakeAutomationDeps(HWND ownerHwnd) {
     deps.readConfigEnabled = []() { return security_config::IsCdpRemoteEnabled(); };
     deps.readActiveThisProcess = []() { return security_config::IsCdpPortOpenedThisProcess(); };
     deps.writeConfigEnabled = [](bool enabled) { security_config::SetCdpRemoteEnabled(enabled); };
+    deps.isOwnerInteractive = [ownerHwnd]() { return IsInteractiveOwnerWindow(ownerHwnd); };
     deps.confirmEnable = [ownerHwnd](const std::string& templateLabel) {
         return ConfirmEnableAutomationNative(ownerHwnd, templateLabel);
     };
