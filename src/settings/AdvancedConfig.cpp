@@ -230,6 +230,10 @@ namespace security_config {
         g_cdp_port_opened_this_process = true;
     }
 
+    bool IsCdpPortOpenedThisProcess() {
+        return g_cdp_port_opened_this_process;
+    }
+
     bool IsAutomationKeepAliveActive() {
         return g_cdp_port_opened_this_process && g_cfg_cdp_keepalive.get();
     }

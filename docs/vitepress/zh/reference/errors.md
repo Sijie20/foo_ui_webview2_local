@@ -102,6 +102,7 @@ foo_ui_webview2 的所有 API 在失败时遵循统一的错误信封结构。
 | --- | --- |
 | `OPERATION_FAILED` | 通用操作失败 |
 | `CANCELLED` | 调用方取消了异步任务（如 `audio.cancelFullWaveform`） |
+| `USER_CANCELED` | 用户在原生交互确认框中取消了操作（如 `webview.setAutomationEnabled` 开启确认） |
 | `TIMEOUT` | 页面等待超过 30 秒超时，调用可能已被执行。由 `fb2k.invoke()` 报告，非宿主返回 |
 
 ### 安全

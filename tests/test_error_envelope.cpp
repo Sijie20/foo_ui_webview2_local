@@ -27,6 +27,8 @@ TEST(ApiErrorCode, StateAndResourceCodes) {
     EXPECT_STREQ(ApiErrorCode::LIBRARY_DISABLED, "LIBRARY_DISABLED");
     EXPECT_STREQ(ApiErrorCode::NO_ACTIVE_ITEM,   "NO_ACTIVE_ITEM");
     EXPECT_STREQ(ApiErrorCode::OPERATION_FAILED, "OPERATION_FAILED");
+    EXPECT_STREQ(ApiErrorCode::CANCELLED,        "CANCELLED");
+    EXPECT_STREQ(ApiErrorCode::USER_CANCELED,    "USER_CANCELED");
 }
 
 TEST(ApiErrorCode, OriginAndCallerTrustCodes) {

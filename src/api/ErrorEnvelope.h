@@ -54,6 +54,7 @@ namespace ApiErrorCode {
     // --- Operation failures ---
     constexpr const char* OPERATION_FAILED  = "OPERATION_FAILED";   // generic operation failure
     constexpr const char* CANCELLED         = "CANCELLED";          // async task cancelled by its caller
+    constexpr const char* USER_CANCELED     = "USER_CANCELED";      // user canceled an interactive confirmation dialog
 
     // --- Path/media related (existing in AudioApi) ---
     constexpr const char* MISSING_PATH      = "MISSING_PATH";

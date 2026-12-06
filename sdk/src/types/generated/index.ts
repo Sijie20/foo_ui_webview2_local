@@ -416,7 +416,9 @@ import type {
     UiShowCustomMenuParams,
     UiShowNotificationParams,
     UiShowToastParams,
+    WebviewGetAutomationStatusParams,
     WebviewGetSourceParams,
+    WebviewSetAutomationEnabledParams,
     WindowBlurParams,
     WindowBroadcastParams,
     WindowCancelCloseParams,
@@ -895,7 +897,9 @@ import type {
     UiShowCustomMenuResponse,
     UiShowNotificationResponse,
     UiShowToastResponse,
+    WebviewGetAutomationStatusResponse,
     WebviewGetSourceResponse,
+    WebviewSetAutomationEnabledResponse,
     WindowBlurResponse,
     WindowBroadcastResponse,
     WindowCancelCloseResponse,
@@ -1399,7 +1403,9 @@ export interface ApiMethodMap {
     "ui.showCustomMenu": [UiShowCustomMenuParams, UiShowCustomMenuResponse];
     "ui.showNotification": [UiShowNotificationParams, UiShowNotificationResponse];
     "ui.showToast": [UiShowToastParams, UiShowToastResponse];
+    "webview.getAutomationStatus": [WebviewGetAutomationStatusParams, WebviewGetAutomationStatusResponse];
     "webview.getSource": [WebviewGetSourceParams, WebviewGetSourceResponse];
+    "webview.setAutomationEnabled": [WebviewSetAutomationEnabledParams, WebviewSetAutomationEnabledResponse];
     "window.blur": [WindowBlurParams, WindowBlurResponse];
     "window.broadcast": [WindowBroadcastParams, WindowBroadcastResponse];
     "window.cancelClose": [WindowCancelCloseParams, WindowCancelCloseResponse];

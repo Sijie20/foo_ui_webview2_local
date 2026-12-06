@@ -27,6 +27,9 @@ namespace security_config {
     // keep-alive 判定必须绑定真实端口状态而非配置实时值。
     void NoteCdpPortOpenedThisProcess();
 
+    // 查询本进程创建 WebView2 环境时是否实际开启了 CDP 远程调试端口（进程级快照）。
+    bool IsCdpPortOpenedThisProcess();
+
     // 深度挂起（TrySuspend）开关：隐藏路径（最小化/托盘/锁屏）把内存回收手段
     // 从 MemoryUsageTargetLevel=Low 升级为真正冻结 renderer 的 TrySuspend。
     // 关闭时整条 deepSuspend 投影退化为现状 Low 路径（回退开关，实时读取）。

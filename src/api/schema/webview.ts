@@ -10,6 +10,80 @@ export interface Api {
    * @zh 获取调用方 WebView 页面的加载来源。来源包括开发服务器、自定义 URL、模板文件夹或内置「Frontend not found」缺省页。宿主在发起导航时记录来源；页面后续自行重定向仍返回该记录。调用方非本插件 WebView 或尚未加载页面时返回 `NOT_FOUND`
    */
   getSource(): GetSourceResult;
+
+  /**
+   * Read the automation bridge (CDP remote debugging) toggle state without exposing ports,
+   * DevTools settings, or restart controls. Only callable from the standalone main window or a
+   * host-managed DUI/CUI panel whose page was loaded from a local template directory; popup
+   * windows, menu overlays, and pages loaded from `url`, `devServer`, or `builtInPage` fail
+   * with `PERMISSION_DENIED`.
+   * @zh 读取自动化桥接（CDP 远程调试）开关状态，不暴露端口、DevTools 开关或重启控制。仅允许独立主窗口或宿主受管 DUI/CUI 面板中来自本地模板目录的页面调用；弹出窗口、菜单覆盖层以及来自 `url`、`devServer`、`builtInPage` 的页面均以 `PERMISSION_DENIED` 拒绝
+   */
+  getAutomationStatus(): GetAutomationStatusResult;
+
+  /**
+   * Enable or disable the automation bridge (CDP remote debugging) configuration shared with
+   * the Developer preferences page; changes take effect after restarting foobar2000. Only
+   * callable from the standalone main window or a host-managed DUI/CUI panel whose page was
+   * loaded from a local template directory; other callers or origins fail with
+   * `PERMISSION_DENIED`. Switching from `false` to `true` shows a native Windows confirmation
+   * dialog first; canceling leaves the setting untouched and fails with `USER_CANCELED`.
+   * Switching from `true` to `false` applies without confirmation.
+   * @zh 开关自动化桥接（CDP 远程调试）配置（与偏好设置 Developer 子页共享同一真源，改动需重启 foobar2000 后生效）。仅允许独立主窗口或宿主受管 DUI/CUI 面板中来自本地模板目录的页面调用，其余调用方或来源以 `PERMISSION_DENIED` 拒绝。由 `false` 切为 `true` 时会弹出原生 Windows 二次确认框，取消则不写入配置并返回 `USER_CANCELED`；由 `true` 切为 `false` 免确认直通
+   */
+  setAutomationEnabled(params: SetAutomationEnabledParams): SetAutomationEnabledResult;
+}
+
+interface GetAutomationStatusResult {
+  /**
+   * Always `true` when returned by a component build that implements this API.
+   * @zh 当前组件支持自动化桥接开关 API，固定返回 `true`
+   */
+  supported: boolean;
+  /**
+   * Persisted configuration value shared with the Developer preferences page (takes effect
+   * after restarting foobar2000).
+   * @zh 持久化配置值（与偏好设置 Developer 子页同一真源，改动后需重启 foobar2000 生效）
+   */
+  configEnabled: boolean;
+  /**
+   * Process-level snapshot of whether the CDP debugging port was actually opened when this
+   * process created its WebView2 environment.
+   * @zh 本进程快照：当前进程创建 WebView2 环境时是否实际开启了 CDP 调试端口
+   */
+  activeThisProcess: boolean;
+}
+
+interface SetAutomationEnabledParams {
+  /**
+   * Desired automation bridge configuration state (`true` to enable, `false` to disable).
+   * @zh 目标开关状态（`true` 为启用，`false` 为关闭）
+   */
+  enabled: boolean;
+}
+
+interface SetAutomationEnabledResult {
+  /**
+   * Always `true` when returned by a component build that implements this API.
+   * @zh 当前组件支持自动化桥接开关 API，固定返回 `true`
+   */
+  supported: boolean;
+  /**
+   * Whether the persisted configuration value actually changed during this call.
+   * @zh 本次调用是否实际变更了持久化配置值
+   */
+  changed: boolean;
+  /**
+   * Persisted configuration value after the call.
+   * @zh 本次调用后的持久化配置值
+   */
+  configEnabled: boolean;
+  /**
+   * Process-level snapshot of whether the CDP debugging port was actually opened in this
+   * process.
+   * @zh 本进程快照：当前进程是否实际开启了 CDP 调试端口
+   */
+  activeThisProcess: boolean;
 }
 
 interface GetSourceResult {

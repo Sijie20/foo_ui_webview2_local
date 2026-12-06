@@ -214,6 +214,7 @@
     <ClCompile Include="test_maximize_button_region.cpp" />
     <ClCompile Include="test_window_target_policy.cpp" />
     <ClCompile Include="test_window_caller_identity.cpp" />
+    <ClCompile Include="test_webview_automation.cpp" />
     <ClCompile Include="test_dnd_hdrop_parse.cpp" />
     <ClCompile Include="test_dnd_effect_policy.cpp" />
     <ClCompile Include="test_dnd_drag_start_policy.cpp" />

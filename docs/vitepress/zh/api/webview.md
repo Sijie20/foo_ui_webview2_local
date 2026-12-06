@@ -34,3 +34,70 @@ if (source.directory) {
 	console.log(`从 ${source.directory} 加载了 ${source.templateName ?? '页面'}`);
 }
 ```
+
+### webview.getAutomationStatus
+
+<!-- api-schema:begin webview.getAutomationStatus -->
+读取自动化桥接（CDP 远程调试）开关状态，不暴露端口、DevTools 开关或重启控制。仅允许独立主窗口或宿主受管 DUI/CUI 面板中来自本地模板目录的页面调用；弹出窗口、菜单覆盖层以及来自 `url`、`devServer`、`builtInPage` 的页面均以 `PERMISSION_DENIED` 拒绝
+
+无参数。
+
+**返回值**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `supported` | `boolean` | 当前组件支持自动化桥接开关 API，固定返回 `true` |
+| `configEnabled` | `boolean` | 持久化配置值（与偏好设置 Developer 子页同一真源，改动后需重启 foobar2000 生效） |
+| `activeThisProcess` | `boolean` | 本进程快照：当前进程创建 WebView2 环境时是否实际开启了 CDP 调试端口 |
+
+成功时 `success` 为 `true`；失败时返回 `{ success: false, error, code }`，`code` 见[错误码](../reference/errors.md)。
+<!-- api-schema:end -->
+
+> **调用限制**：仅独立主窗口（含后台模式主窗口）或宿主受管 DUI/CUI 面板、且页面加载来源为本地模板目录（`GetFrontendOrigin().kind == Directory`）时可调用。`PopupWindow`、`MenuOverlayHost` 以及来源为 `url`、`devServer`、`builtInPage` 的页面均以 `PERMISSION_DENIED` 拒绝。此接口不暴露调试端口、DevTools 开关或任何重启控制。
+
+```js
+const status = await fb2k.invoke('webview.getAutomationStatus');
+if (status.success === false) {
+	// 老版本组件返回 METHOD_NOT_FOUND；非主窗口或非本地模板返回 PERMISSION_DENIED
+	throw new Error(status.error);
+}
+console.log(status.configEnabled, status.activeThisProcess);
+```
+
+### webview.setAutomationEnabled
+
+<!-- api-schema:begin webview.setAutomationEnabled -->
+开关自动化桥接（CDP 远程调试）配置（与偏好设置 Developer 子页共享同一真源，改动需重启 foobar2000 后生效）。仅允许独立主窗口或宿主受管 DUI/CUI 面板中来自本地模板目录的页面调用，其余调用方或来源以 `PERMISSION_DENIED` 拒绝。由 `false` 切为 `true` 时会弹出原生 Windows 二次确认框，取消则不写入配置并返回 `USER_CANCELED`；由 `true` 切为 `false` 免确认直通
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `enabled` | `boolean` | 是 | 目标开关状态（`true` 为启用，`false` 为关闭） |
+
+**返回值**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `supported` | `boolean` | 当前组件支持自动化桥接开关 API，固定返回 `true` |
+| `changed` | `boolean` | 本次调用是否实际变更了持久化配置值 |
+| `configEnabled` | `boolean` | 本次调用后的持久化配置值 |
+| `activeThisProcess` | `boolean` | 本进程快照：当前进程是否实际开启了 CDP 调试端口 |
+
+成功时 `success` 为 `true`；失败时返回 `{ success: false, error, code }`，`code` 见[错误码](../reference/errors.md)。
+<!-- api-schema:end -->
+
+> **调用限制与二次确认**：
+> - 仅独立主窗口（含后台模式主窗口）或宿主受管 DUI/CUI 面板、且来源为本地模板目录时可调用；其余调用方（如 `PopupWindow`、`MenuOverlayHost`）或来源（`url`、`devServer`、`builtInPage`）一律返回 `PERMISSION_DENIED`。
+> - 仅写与偏好设置 Developer 子页同一真源的 CDP 远程调试开关（不新增配置 GUID，且 CDP 端口固定绑定 `127.0.0.1`），改动需重启 foobar2000 生效。
+> - 由 `false` 切为 `true` 时，组件会弹出一次原生 Windows 确认框；用户取消则不写入配置并返回 `USER_CANCELED`。由 `true` 切为 `false` 免确认直通。
+> - 每次成功变更都会在 foobar2000 控制台输出安全审计日志，并在 `fb2k::configStore` 独立键中记录最近一次变更的时间戳、来源与模板名。
+
+```js
+const res = await fb2k.invoke('webview.setAutomationEnabled', { enabled: true });
+if (res.success === false) {
+	if (res.code === 'USER_CANCELED') {
+		console.log('用户取消了启用确认');
+	} else if (res.code === 'PERMISSION_DENIED') {
+		console.log('仅主窗口/宿主受管面板的本地模板可调用');
+	}
+}
+```
