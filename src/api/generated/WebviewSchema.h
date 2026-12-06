@@ -17,9 +17,17 @@ using json = nlohmann::json;
 
 struct GetSourceResult;
 struct GetSourceParams;
+struct GetAutomationStatusResult;
+struct GetAutomationStatusParams;
+struct SetAutomationEnabledResult;
+struct SetAutomationEnabledParams;
 struct ProcessFailedPayload;
 inline json ToJson(const GetSourceResult& v);
 inline bool FromJson(const json& j, GetSourceParams& out, std::string& error, const std::string& where = {});
+inline json ToJson(const GetAutomationStatusResult& v);
+inline bool FromJson(const json& j, GetAutomationStatusParams& out, std::string& error, const std::string& where = {});
+inline json ToJson(const SetAutomationEnabledResult& v);
+inline bool FromJson(const json& j, SetAutomationEnabledParams& out, std::string& error, const std::string& where = {});
 inline json ToJson(const ProcessFailedPayload& v);
 
 struct GetSourceResult {
@@ -54,6 +62,67 @@ inline bool FromJson(const json& j, GetSourceParams&, std::string& error, const 
     api::params::Reader r(j, error, where);
     return r.IsObject()
         && r.OnlyKeys({});
+}
+
+struct GetAutomationStatusResult {
+    static constexpr std::array<std::string_view, 3> kFields{{"supported", "configEnabled", "activeThisProcess"}};
+
+    bool supported{};
+    bool configEnabled{};
+    bool activeThisProcess{};
+};
+
+inline json ToJson(const GetAutomationStatusResult& v) {
+    json j = json::object();
+    api::results::Put(j, "supported", v.supported);
+    api::results::Put(j, "configEnabled", v.configEnabled);
+    api::results::Put(j, "activeThisProcess", v.activeThisProcess);
+    return j;
+}
+
+struct GetAutomationStatusParams {
+    static constexpr const char* kMethod = "webview.getAutomationStatus";
+    static constexpr std::array<api::params::PathParam, 0> kPathParams{};
+    using Result = GetAutomationStatusResult;
+};
+
+inline bool FromJson(const json& j, GetAutomationStatusParams&, std::string& error, const std::string& where) {
+    api::params::Reader r(j, error, where);
+    return r.IsObject()
+        && r.OnlyKeys({});
+}
+
+struct SetAutomationEnabledResult {
+    static constexpr std::array<std::string_view, 4> kFields{{"supported", "changed", "configEnabled", "activeThisProcess"}};
+
+    bool supported{};
+    bool changed{};
+    bool configEnabled{};
+    bool activeThisProcess{};
+};
+
+inline json ToJson(const SetAutomationEnabledResult& v) {
+    json j = json::object();
+    api::results::Put(j, "supported", v.supported);
+    api::results::Put(j, "changed", v.changed);
+    api::results::Put(j, "configEnabled", v.configEnabled);
+    api::results::Put(j, "activeThisProcess", v.activeThisProcess);
+    return j;
+}
+
+struct SetAutomationEnabledParams {
+    static constexpr const char* kMethod = "webview.setAutomationEnabled";
+    static constexpr std::array<api::params::PathParam, 0> kPathParams{};
+    using Result = SetAutomationEnabledResult;
+
+    bool enabled{};
+};
+
+inline bool FromJson(const json& j, SetAutomationEnabledParams& out, std::string& error, const std::string& where) {
+    api::params::Reader r(j, error, where);
+    return r.IsObject()
+        && r.OnlyKeys({"enabled"})
+        && r.Required("enabled", out.enabled);
 }
 
 struct ProcessFailedPayload {

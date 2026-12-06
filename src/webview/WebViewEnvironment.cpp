@@ -271,13 +271,14 @@ void WebViewEnvironment::CreateEnvironmentInternal() {
         // （IntensiveWakeUpThrottling 是 blink feature、没有独立 switch，只能并入
         // --disable-features）。
         extraArgs += L" --remote-debugging-port=" + std::to_wstring(cdpPort) +
+                     L" --remote-debugging-address=127.0.0.1"
                      L" --disable-background-timer-throttling"
                      L" --disable-renderer-backgrounding";
         disableFeatures += L",IntensiveWakeUpThrottling";
         // keep-alive 判定绑定"本进程真实开了端口"的快照，而非配置实时值
         // （运行中勾/取消 CDP 不影响已创建环境的端口状态）。
         security_config::NoteCdpPortOpenedThisProcess();
-        FB2K_console_formatter() << "[WebView2 UI] CDP remote debugging enabled on port " << cdpPort;
+        FB2K_console_formatter() << "[WebView2 UI] CDP remote debugging enabled on 127.0.0.1:" << cdpPort;
     }
 
     std::wstring browserArgs = L"--disable-features=" + disableFeatures + extraArgs;

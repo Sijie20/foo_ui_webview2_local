@@ -102,6 +102,7 @@ Invalid requests or unknown methods are rejected by BridgeCore before a handler 
 | --- | --- |
 | `OPERATION_FAILED` | Generic operation failure |
 | `CANCELLED` | The caller cancelled an async task (for example `audio.cancelFullWaveform`) |
+| `USER_CANCELED` | The user canceled an interactive native confirmation dialog (for example enabling `webview.setAutomationEnabled`) |
 | `TIMEOUT` | The page stopped waiting after 30 seconds; the call may still have run. Reported by `fb2k.invoke()` itself, not by the host |
 
 ### Security

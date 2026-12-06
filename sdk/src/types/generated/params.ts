@@ -4967,10 +4967,25 @@ export interface UiShowToastParams {
 }
 
 /**
+ * Parameters for `webview.getAutomationStatus`.
+ * Read the automation bridge (CDP remote debugging) toggle state without exposing ports, DevTools settings, or restart controls. Only callable from the standalone main window or a host-managed DUI/CUI panel whose page was loaded from a local template directory; popup windows, menu overlays, and pages loaded from `url`, `devServer`, or `builtInPage` fail with `PERMISSION_DENIED`.
+ */
+export type WebviewGetAutomationStatusParams = Record<string, never>;
+
+/**
  * Parameters for `webview.getSource`.
  * Report where the host loaded the calling WebView's page from: the development server, a URL, a template folder, or the built-in "Frontend not found" page. The host records this when it submits the navigation; a page that later navigates elsewhere by itself is still reported by that record. Fails with `NOT_FOUND` when the caller is not a WebView of this plugin or the host has not loaded a page into it.
  */
 export type WebviewGetSourceParams = Record<string, never>;
+
+/**
+ * Parameters for `webview.setAutomationEnabled`.
+ * Enable or disable the automation bridge (CDP remote debugging) configuration shared with the Developer preferences page; changes take effect after restarting foobar2000. Only callable from the standalone main window or a host-managed DUI/CUI panel whose page was loaded from a local template directory; other callers or origins fail with `PERMISSION_DENIED`. Switching from `false` to `true` shows a native Windows confirmation dialog first; canceling leaves the setting untouched and fails with `USER_CANCELED`. Switching from `true` to `false` applies without confirmation.
+ */
+export interface WebviewSetAutomationEnabledParams {
+    /** Desired automation bridge configuration state (`true` to enable, `false` to disable). */
+    enabled: boolean;
+}
 
 /**
  * Parameters for `window.blur`.
@@ -6281,7 +6296,9 @@ export interface ApiParamsMap {
     "ui.showCustomMenu": UiShowCustomMenuParams;
     "ui.showNotification": UiShowNotificationParams;
     "ui.showToast": UiShowToastParams;
+    "webview.getAutomationStatus": WebviewGetAutomationStatusParams;
     "webview.getSource": WebviewGetSourceParams;
+    "webview.setAutomationEnabled": WebviewSetAutomationEnabledParams;
     "window.blur": WindowBlurParams;
     "window.broadcast": WindowBroadcastParams;
     "window.cancelClose": WindowCancelCloseParams;

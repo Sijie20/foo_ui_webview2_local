@@ -34,3 +34,67 @@ if (source.directory) {
 	console.log(`Loaded ${source.templateName ?? 'a page'} from ${source.directory}`);
 }
 ```
+
+### webview.getAutomationStatus
+
+<!-- api-schema:begin webview.getAutomationStatus -->
+Read the automation bridge (CDP remote debugging) toggle state without exposing ports, DevTools settings, or restart controls. Only callable from the standalone main window or a host-managed DUI/CUI panel whose page was loaded from a local template directory; popup windows, menu overlays, and pages loaded from `url`, `devServer`, or `builtInPage` fail with `PERMISSION_DENIED`.
+
+This method takes no parameters.
+
+**Returns**
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `supported` | `boolean` | Always `true` when returned by a component build that implements this API. |
+| `configEnabled` | `boolean` | Persisted configuration value shared with the Developer preferences page (takes effect after restarting foobar2000). |
+| `activeThisProcess` | `boolean` | Process-level snapshot of whether the CDP debugging port was actually opened when this process created its WebView2 environment. |
+
+`success` is `true` on success. On failure the response is `{ success: false, error, code }`; see [Error codes](../reference/errors.md) for `code`.
+<!-- api-schema:end -->
+
+> **Access restriction**: Only callable from the standalone main window (including the background-mode main window) or a host-managed DUI/CUI panel whose page was loaded from a local template directory (`GetFrontendOrigin().kind == Directory`). Calls from `PopupWindow`, `MenuOverlayHost`, or pages loaded from `url`, `devServer`, or `builtInPage` fail with `PERMISSION_DENIED`. Port configuration, DevTools settings, and restart controls are never exposed.
+
+```js
+const status = await fb2k.invoke('webview.getAutomationStatus');
+if (status.success === false) throw new Error(status.error);
+console.log(status.configEnabled, status.activeThisProcess);
+```
+
+### webview.setAutomationEnabled
+
+<!-- api-schema:begin webview.setAutomationEnabled -->
+Enable or disable the automation bridge (CDP remote debugging) configuration shared with the Developer preferences page; changes take effect after restarting foobar2000. Only callable from the standalone main window or a host-managed DUI/CUI panel whose page was loaded from a local template directory; other callers or origins fail with `PERMISSION_DENIED`. Switching from `false` to `true` shows a native Windows confirmation dialog first; canceling leaves the setting untouched and fails with `USER_CANCELED`. Switching from `true` to `false` applies without confirmation.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | `boolean` | Yes | Desired automation bridge configuration state (`true` to enable, `false` to disable). |
+
+**Returns**
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `supported` | `boolean` | Always `true` when returned by a component build that implements this API. |
+| `changed` | `boolean` | Whether the persisted configuration value actually changed during this call. |
+| `configEnabled` | `boolean` | Persisted configuration value after the call. |
+| `activeThisProcess` | `boolean` | Process-level snapshot of whether the CDP debugging port was actually opened in this process. |
+
+`success` is `true` on success. On failure the response is `{ success: false, error, code }`; see [Error codes](../reference/errors.md) for `code`.
+<!-- api-schema:end -->
+
+> **Access restriction & native confirmation**:
+> - Only callable from the standalone main window (including the background-mode main window) or a host-managed DUI/CUI panel whose page was loaded from a local template directory; other callers (`PopupWindow`, `MenuOverlayHost`) or origins (`url`, `devServer`, `builtInPage`) fail with `PERMISSION_DENIED`.
+> - Shares the same single-source-of-truth setting as the Developer preferences page (no new configuration GUID; CDP binds to `127.0.0.1` only). Changes take effect after restarting foobar2000.
+> - Transitioning from `false` to `true` shows a native Windows confirmation dialog; canceling leaves the configuration untouched and fails with `USER_CANCELED`. Transitioning from `true` to `false` applies without confirmation.
+> - Every persisted change emits a security audit line to the foobar2000 console and records the latest change (timestamp, source, template name) under an independent `fb2k::configStore` key.
+
+```js
+const res = await fb2k.invoke('webview.setAutomationEnabled', { enabled: true });
+if (res.success === false) {
+	if (res.code === 'USER_CANCELED') {
+		console.log('User canceled the native confirmation dialog');
+	} else if (res.code === 'PERMISSION_DENIED') {
+		console.log('Only local templates in the main window or a host-managed panel can change this setting');
+	}
+}
+```

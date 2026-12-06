@@ -7458,6 +7458,25 @@ export interface UiShowToastSuccess {
 export type UiShowToastResponse = UiShowToastSuccess | ApiFailure;
 
 /**
+ * Successful response from `webview.getAutomationStatus`.
+ */
+export interface WebviewGetAutomationStatusSuccess {
+    /** Always `true` here; a failed call resolves with `ApiFailure` instead. */
+    success: true;
+    /** Always `true` when returned by a component build that implements this API. */
+    supported: boolean;
+    /** Persisted configuration value shared with the Developer preferences page (takes effect after restarting foobar2000). */
+    configEnabled: boolean;
+    /** Process-level snapshot of whether the CDP debugging port was actually opened when this process created its WebView2 environment. */
+    activeThisProcess: boolean;
+}
+
+/**
+ * Response from `webview.getAutomationStatus`: `WebviewGetAutomationStatusSuccess`, or `ApiFailure` when the call failed.
+ */
+export type WebviewGetAutomationStatusResponse = WebviewGetAutomationStatusSuccess | ApiFailure;
+
+/**
  * Successful response from `webview.getSource`.
  */
 export interface WebviewGetSourceSuccess {
@@ -7481,6 +7500,27 @@ export interface WebviewGetSourceSuccess {
  * Response from `webview.getSource`: `WebviewGetSourceSuccess`, or `ApiFailure` when the call failed.
  */
 export type WebviewGetSourceResponse = WebviewGetSourceSuccess | ApiFailure;
+
+/**
+ * Successful response from `webview.setAutomationEnabled`.
+ */
+export interface WebviewSetAutomationEnabledSuccess {
+    /** Always `true` here; a failed call resolves with `ApiFailure` instead. */
+    success: true;
+    /** Always `true` when returned by a component build that implements this API. */
+    supported: boolean;
+    /** Whether the persisted configuration value actually changed during this call. */
+    changed: boolean;
+    /** Persisted configuration value after the call. */
+    configEnabled: boolean;
+    /** Process-level snapshot of whether the CDP debugging port was actually opened in this process. */
+    activeThisProcess: boolean;
+}
+
+/**
+ * Response from `webview.setAutomationEnabled`: `WebviewSetAutomationEnabledSuccess`, or `ApiFailure` when the call failed.
+ */
+export type WebviewSetAutomationEnabledResponse = WebviewSetAutomationEnabledSuccess | ApiFailure;
 
 /**
  * Successful response from `window.blur`.
@@ -9211,7 +9251,9 @@ export interface ApiResponseMap {
     "ui.showCustomMenu": UiShowCustomMenuResponse;
     "ui.showNotification": UiShowNotificationResponse;
     "ui.showToast": UiShowToastResponse;
+    "webview.getAutomationStatus": WebviewGetAutomationStatusResponse;
     "webview.getSource": WebviewGetSourceResponse;
+    "webview.setAutomationEnabled": WebviewSetAutomationEnabledResponse;
     "window.blur": WindowBlurResponse;
     "window.broadcast": WindowBroadcastResponse;
     "window.cancelClose": WindowCancelCloseResponse;

@@ -3276,8 +3276,19 @@ export const API_PARAM_SHAPES: { readonly [M in keyof ApiParamsMap]: ParamShape 
             "message"
         ]
     },
+    "webview.getAutomationStatus": {
+        "keys": {}
+    },
     "webview.getSource": {
         "keys": {}
+    },
+    "webview.setAutomationEnabled": {
+        "keys": {
+            "enabled": null
+        },
+        "required": [
+            "enabled"
+        ]
     },
     "window.blur": {
         "keys": {}

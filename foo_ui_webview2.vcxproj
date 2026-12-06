@@ -626,6 +626,7 @@
     <ClInclude Include="src\api\PortRegistry.h" />
     <ClInclude Include="src\api\PortApi.h" />
     <ClInclude Include="src\api\WebviewApi.h" />
+    <ClInclude Include="src\api\WebviewAutomationPolicy.h" />
     <ClInclude Include="src\callbacks\PlaybackCallback.h" />
     <ClInclude Include="src\callbacks\QueueCallback.h" />
     <ClInclude Include="src\callbacks\DspCallback.h" />
