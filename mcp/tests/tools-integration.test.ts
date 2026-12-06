@@ -44,7 +44,7 @@ const keys = (api: string) => Object.keys(action(api).properties);
 // ── 工具面 ──────────────────────────────────
 
 describe("工具面", () => {
-    it("10 个工具，按命名空间与读写性质分组", () => {
+    it("11 个工具，按命名空间与读写性质分组", () => {
         expect(bridgeTools.map((t) => t.name)).toEqual([
             "fb2k_playback_read",
             "fb2k_playback_control",
@@ -56,12 +56,13 @@ describe("工具面", () => {
             "fb2k_queue_edit",
             "fb2k_track_read",
             "fb2k_track_write",
+            "fb2k_lyrics",
         ]);
     });
 
-    it("共 97 个 action，每个宿主方法只属于一个工具", () => {
+    it("共 100 个 action，每个宿主方法只属于一个工具", () => {
         const all = bridgeTools.flatMap((t) => Object.keys(t.actions));
-        expect(all).toHaveLength(97);
+        expect(all).toHaveLength(100);
         expect(new Set(all).size).toBe(all.length);
     });
 
@@ -110,6 +111,7 @@ describe("工具面", () => {
             fb2k_playlist_edit: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
             fb2k_queue_edit: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
             fb2k_track_write: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+            fb2k_lyrics: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
         });
     });
 });
@@ -225,6 +227,30 @@ describe("覆盖表的限制", () => {
         expect(property("metadata.write", "allowHydration").default).toBeUndefined();
         expect(property("metadata.writeBatch", "dryRun").default).toBe(false);
         expect(property("metadata.writeBatch", "allowHydration").default).toBeUndefined();
+        expect(Object.keys(tool("fb2k_lyrics").actions)).toEqual([
+            "lyrics.get",
+            "lyrics.exists",
+            "lyrics.save",
+        ]);
+        expect(keys("lyrics.get")).toEqual(["path", "filename", "source", "type", "format"]);
+        expect(keys("lyrics.exists")).toEqual(["path", "filename"]);
+        expect(keys("lyrics.save")).toEqual([
+            "path",
+            "lyrics",
+            "target",
+            "filename",
+            "tagName",
+            "format",
+            "allowHydration",
+        ]);
+        expect(action("lyrics.exists").required).toEqual(["path"]);
+        expect(action("lyrics.save").required).toEqual(["path", "lyrics"]);
+        expect(property("lyrics.save", "allowHydration").default).toBeUndefined();
+        expect(property("lyrics.save", "format")).toMatchObject({
+            type: "string",
+            enum: ["lrc", "txt"],
+            default: "lrc",
+        });
     });
 
     it("合并 schema 不暴露会内联封面的参数", () => {

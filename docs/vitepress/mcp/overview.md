@@ -54,6 +54,7 @@ C++ BridgeCore -> foobar2000 SDK
 | `fb2k_queue_edit` | destructive | Every change to the playback queue |
 | `fb2k_track_read` | read-only | Tags, technical info, ratings and artwork of track files |
 | `fb2k_track_write` | destructive | Writing tags, ratings and artwork |
+| `fb2k_lyrics` | destructive | Reading, checking and saving track lyrics (embedded tags and sidecar files) |
 | `fb2k_page_inspect` | read-only | Screenshot, DOM snapshot and console messages of the page |
 | `fb2k_page_evaluate` | destructive, conditional | JavaScript in the page, with `FB2K_ENABLE_EVAL` only |
 

@@ -3750,6 +3750,8 @@ export type LyricsGetResponse = LyricsGetSuccess | ApiFailure;
 export interface LyricsSaveSuccess {
     /** Always `true` here; a failed call resolves with `ApiFailure` instead. */
     success: true;
+    /** Process-wide write request ID, pollable via `metadata.writeStatus`. Present for single-target saves (`file` or `embedded`) and multi-target saves (carrying the `embedded` target's ID when it succeeded, else the `file` target's ID). */
+    requestId?: number;
     /** Full path of the file written; present for a single `file` target. */
     savedTo?: string;
     /** `true` when a single `embedded` target dispatched the tag write; the final outcome arrives as `metadata:writeComplete`. */

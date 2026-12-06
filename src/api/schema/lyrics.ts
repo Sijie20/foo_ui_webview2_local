@@ -10,6 +10,7 @@ export interface Api {
    * and metadata changes invalidate the cache. Invalid UTF-8 in the returned lyrics is
    * replaced with U+FFFD; no encoding is guessed and the source is not rewritten.
    * @zh 读取曲目的非空歌词文本（依次检索五种已知内嵌标签及音频同目录下的外挂歌词文件）；自动查找时，整文件单曲优先匹配音频同名文件并回退至 `<首个艺人值> - <曲名>`（子曲目仅匹配后者，未知容器结构自动跳过同名候选且不匹配序号分轨或镜像共享文件）；基于曲目路径、文件名与过滤参数缓存 1200 毫秒（文件写入成功或元数据变更自动失效缓存）；返回歌词中的非法 UTF-8 替换为 U+FFFD（不猜测字符编码且不改写源文件）
+   * @effect read
    */
   get(params: GetParams): GetResult;
 
@@ -18,18 +19,25 @@ export interface Api {
    * and access checks match `lyrics.get`, but contents are not read: empty tags and files
    * still count as existing.
    * @zh 检测曲目关联的已知内嵌歌词标签与同目录下外挂歌词文件是否存在；文件探测规则与路径安全检查同 `lyrics.get`（不读取歌词实际文本内容，空标签或空文件仍计入存在）
+   * @effect read
    */
   exists(params: ExistsParams): ExistsResult;
 
   /**
-   * Save lyrics to a sidecar file, an embedded tag, or both. A file save invalidates the read
-   * cache; an embedded save dispatches an asynchronous write and metadata changes invalidate
-   * the cache. Without `filename`, verified single-track files use the audio stem; other
-   * tracks use `<first artist> - <title>`. Missing tags in the latter case fail that target
-   * with `INVALID_PARAMS`. Existing files are overwritten, so use distinct filenames when
-   * tracks have the same artist and title. With one target the result describes that write;
-   * with several, each outcome is under `results` and `OPERATION_FAILED` means all failed.
-   * @zh 将歌词保存至音频同目录下的外挂文件、音频内嵌元数据标签或同时写入两处；文件写入成功使读取缓存失效，内嵌标签写入采用异步派发并在元数据落盘后使缓存失效；省略 `filename` 时，整文件单曲使用音频同名文件，其余曲目使用 `<首个艺人值> - <曲名>`（缺少对应标签时该目标以 `INVALID_PARAMS` 失败）；目标文件存在时直接覆盖（同艺人同曲名的不同曲目应显式指定文件名以防覆盖冲突）；指定单个目标时直接返回该目标的写入状态，指定多个目标时在 `results` 下分别记录各自结果（仅当所有目标均失败时整次调用以 `OPERATION_FAILED` 失败）
+   * Save lyrics to a sidecar file, an embedded tag, or both. Both targets share the host's
+   * write-lock registry and return a `requestId` pollable via `metadata.writeStatus`; a conflicting
+   * lock fails with `WRITE_LOCKED` and a `holder`. A file save invalidates the read cache; an
+   * embedded save dispatches an asynchronous write and metadata changes invalidate the cache.
+   * Without `filename`, verified single-track files use the audio stem and other tracks use
+   * `<first artist> - <title>` (missing tags fail that target with `INVALID_PARAMS`), and when
+   * `allowHydration` is `false` (the host default), online-only cloud placeholder audio files are
+   * refused with `CLOUD_HYDRATION_REQUIRED` and structured `details` before any audio read occurs.
+   * Existing files are overwritten, so use distinct filenames when tracks have the same artist and
+   * title. With one target the result describes that write; with several, each outcome is under
+   * `results` and `OPERATION_FAILED` means all failed.
+   * @zh 将歌词保存至音频同目录下的外挂文件、音频内嵌元数据标签或同时写入两处；两类目标共用宿主写锁注册表并返回可由 `metadata.writeStatus` 轮询的 `requestId`（锁冲突时以 `WRITE_LOCKED` 及 `holder` 失败）。文件写入成功使读取缓存失效，内嵌标签写入采用异步派发并在元数据落盘后使缓存失效；省略 `filename` 时，整文件单曲使用音频同名文件、其余曲目使用 `<首个艺人值> - <曲名>`（缺标签时以 `INVALID_PARAMS` 失败），且当 `allowHydration` 为 `false`（宿主默认）时，云端占位音频会在读取音频前即以 `CLOUD_HYDRATION_REQUIRED` 及结构化 `details` 被拒绝。目标文件存在时直接覆盖（同艺人同曲名的不同曲目应显式指定文件名以防覆盖冲突）；指定单个目标时直接返回该目标的写入状态，指定多个目标时在 `results` 下分别记录各自结果（仅当所有目标均失败时整次调用以 `OPERATION_FAILED` 失败）
+   * @effect destructive
+   * @idempotent
    */
   save(params: SaveParams): SaveResult;
 }
@@ -184,9 +192,24 @@ interface SaveParams {
    * @default "lrc"
    */
   format?: 'lrc' | 'txt';
+  /**
+   * Whether to allow hydrating online-only / offline cloud placeholder files during lyrics save
+   * (including audio inspection when `filename` is omitted for the `file` target, overwriting a
+   * cloud sidecar file, or writing an embedded tag). Omitted defaults to `false` on the host
+   * (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`).
+   * @zh 是否允许在保存歌词时触发云端占位/脱机文件水合（涵盖外挂写入省略 `filename` 时的音频探查、覆写云端外挂歌词文件或写入内嵌标签）；宿主侧省略时默认 `false`（MCP 侧按 profile 注入默认值：`user` 为 `false`，`dev` 为 `true`）
+   */
+  allowHydration?: boolean;
 }
 
 interface SaveResult {
+  /**
+   * Process-wide write request ID, pollable via `metadata.writeStatus`. Present for single-target
+   * saves (`file` or `embedded`) and multi-target saves (carrying the `embedded` target's ID when
+   * it succeeded, else the `file` target's ID).
+   * @zh 进程内写入请求编号，可通过 `metadata.writeStatus` 轮询终态；单目标（`file` 或 `embedded`）与多目标写入成功时均返回（多目标优先返回异步 `embedded` 目标的编号，否则返回 `file` 目标编号）
+   */
+  requestId?: Int;
   /**
    * Full path of the file written; present for a single `file` target.
    * @zh 写入的外挂歌词文件绝对路径（仅在单个 `file` 目标成功写入时返回）

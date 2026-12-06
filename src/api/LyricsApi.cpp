@@ -8,10 +8,13 @@
 #include "api/MediaReadQueue.h"
 #include "api/MetadataApi.h"
 #include "api/TypedApi.h"
+#include "api/WriteCloudPreflight.h"
+#include "api/WriteLockRegistry.h"
 #include "api/generated/LyricsSchema.h"
 #include "domain/PathSecurity.h"
 #include "utils/StringUtils.h"
 #include "utils/SubsongUtils.h"
+#include <array>
 #include <fstream>
 #include <filesystem>
 #include <chrono>
@@ -420,54 +423,106 @@ namespace {
     struct TargetOutcome {
         bool ok = false;
         std::string savedTo;
+        std::optional<std::int64_t> requestId;
         std::string error;
         std::string code;
+        json::object_t extra;
         // The tag write receipt of the embedded target, kept whole because a
         // multi-target result reports it as that target's envelope.
         json receipt;
     };
 
-    TargetOutcome TargetFailure(std::string error, const char* code) {
+    TargetOutcome TargetFailure(std::string error, const char* code, json::object_t extra = {}) {
         TargetOutcome out;
         out.error = std::move(error);
         out.code = code;
+        out.extra = std::move(extra);
+        return out;
+    }
+
+    TargetOutcome TargetFailure(api::Failure failure) {
+        TargetOutcome out;
+        out.error = std::move(failure.error);
+        out.code = std::move(failure.code);
+        out.extra = std::move(failure.extra);
         return out;
     }
 
     json OutcomeToEnvelope(const TargetOutcome& outcome) {
         if (!outcome.receipt.is_null()) return outcome.receipt;
-        if (outcome.ok) return json{{"success", true}, {"savedTo", outcome.savedTo}};
-        return ApiEnvelope::MakeError(outcome.error, outcome.code.c_str());
+        if (outcome.ok) {
+            json env{{"success", true}, {"savedTo", outcome.savedTo}};
+            if (outcome.requestId) env["requestId"] = *outcome.requestId;
+            return env;
+        }
+        json env = ApiEnvelope::MakeError(outcome.error, outcome.code.c_str());
+        for (const auto& [key, value] : outcome.extra) {
+            if (!env.contains(key)) env[key] = value;
+        }
+        return env;
     }
 
     //==========================================================================
-    // Helper: Write lyrics to a file
+    // Helper: Write lyrics to a file (lock-guarded via shared WriteLockRegistry)
     //==========================================================================
     TargetOutcome WriteLyricsFile(const std::wstring& lrcPath, const std::string& lyricsText,
-                                  const std::wstring& contextAudioPath = L"") {
+                                  const std::wstring& contextAudioPath = L"",
+                                  bool allowHydration = false) {
         std::wstring pathError;
         if (!PathSecurity::Instance().ValidateMediaWriteAccess(lrcPath, pathError, contextAudioPath)) {
             // PathSecurity's own message already starts with "Write access denied".
             return TargetFailure(WideToUtf8(pathError), ApiErrorCode::PERMISSION_DENIED);
         }
 
+        const std::string savedToUtf8 = WideToUtf8(lrcPath);
+        auto& registry = SharedWriteLockRegistry();
+        const std::int64_t requestId = AllocateWriteRequestId();
+        const auto lockTarget = api::write_lock::MakeNativeFileWriteTarget(savedToUtf8, lrcPath);
+        const std::array<const api::write_lock::WriteTarget*, 1> lockTargets{&lockTarget};
+        auto busy = registry.Begin(requestId, lockTargets, false);
+        if (!busy.empty()) {
+            return TargetFailure("Lyrics file is locked for writing", ApiErrorCode::WRITE_LOCKED,
+                                 {{"holder", std::move(busy.front().at("holder"))}});
+        }
+
+        // RAII 写锁：正常返回、提前返回与异常展开均自动释放，并与 metadata.writeStatus 共享终态。
+        api::write_lock::ScopedWriteLock lockGuard(registry, lockTarget, requestId);
+
+        // 持锁后复检目标外挂歌词文件本身：若目标已是云端占位符且 allowHydration=false 则拒绝覆写；
+        // 新建尚不存在的文件按 Unknown 放行，避免阻塞在未水合音频同目录新建外挂歌词。
+        const std::array<api::write_cloud_preflight::PreflightInput, 1> sidecarInputs{
+            api::write_cloud_preflight::PreflightInput{savedToUtf8, savedToUtf8}};
+        if (auto refusal = api::write_cloud_preflight::CheckWriteGateWin32(
+                sidecarInputs, allowHydration, "pre-dispatch")) {
+            lockGuard.Complete(std::nullopt);
+            return TargetFailure(std::move(*refusal));
+        }
+
         try {
             std::ofstream file(lrcPath, std::ios::out);
             if (!file.is_open()) {
+                lockGuard.Complete(2u);
                 return TargetFailure("Failed to create lyrics file", ApiErrorCode::OPERATION_FAILED);
             }
             file << lyricsText;
             file.close();
             if (!file) {
+                lockGuard.Complete(2u);
                 return TargetFailure("Failed to write or close lyrics file", ApiErrorCode::OPERATION_FAILED);
             }
             InvalidateLyricsCache();
+            lockGuard.Complete(0u);
             TargetOutcome out;
             out.ok = true;
-            out.savedTo = WideToUtf8(lrcPath);
+            out.savedTo = savedToUtf8;
+            out.requestId = requestId;
             return out;
         } catch (const std::exception& e) {
+            lockGuard.Complete(2u);
             return TargetFailure(e.what(), ApiErrorCode::OPERATION_FAILED);
+        } catch (...) {
+            lockGuard.Complete(2u);
+            return TargetFailure("Unknown error writing lyrics file", ApiErrorCode::OPERATION_FAILED);
         }
     }
 
@@ -475,13 +530,17 @@ namespace {
     // A failed receipt without a code gets OPERATION_FAILED so every envelope in
     // `results` carries one.
     TargetOutcome WriteEmbeddedLyrics(const std::string& path, const std::string& tagName,
-                                      const std::string& lyricsText) {
+                                      const std::string& lyricsText, bool allowHydration) {
         json writeParams;
         writeParams["path"] = path;
         writeParams["tags"] = { {tagName, lyricsText} };
+        writeParams["allowHydration"] = allowHydration;
         json receipt = MetadataWriteTags(writeParams);
         TargetOutcome out;
         out.ok = receipt.value("success", false);
+        if (out.ok && receipt.contains("requestId") && receipt["requestId"].is_number_integer()) {
+            out.requestId = receipt["requestId"].get<std::int64_t>();
+        }
         if (!out.ok) {
             out.error = receipt.value("error", std::string("Unknown error"));
             out.code = receipt.value("code", std::string(ApiErrorCode::OPERATION_FAILED));
@@ -493,18 +552,33 @@ namespace {
 
     TargetOutcome WriteFileTarget(const std::string& path, const std::string& filename,
                                   const std::string& format, const std::string& lyricsText,
-                                  const std::wstring& contextAudioPath) {
+                                  const std::wstring& contextAudioPath,
+                                  bool allowHydration) {
         std::string nativePath;
         if (!SubsongUtils::TryResolveNativeMediaPath(path, nativePath)) {
             return TargetFailure("Cannot write external lyrics for a non-local track", ApiErrorCode::INVALID_PATH);
         }
+
+        // 防偷跑水合：省略 filename 时，TryGetTrackInfoForPath（GetInfoOrReadFile）与
+        // BuildLyricsFileCandidates（IsWholeFileSingleTrack -> input_entry::g_open_for_info_read）
+        // 会读取音频文件以推断文件名。必须先走 R4 的零水合 WriteCloudPreflight 门禁：
+        // allowHydration=false 且命中云端占位符时立即返回 CLOUD_HYDRATION_REQUIRED，绝不读音频。
+        if (filename.empty()) {
+            const std::array<api::write_cloud_preflight::PreflightInput, 1> preflightInputs{
+                api::write_cloud_preflight::PreflightInput{path, nativePath}};
+            if (auto refusal = api::write_cloud_preflight::CheckWriteGateWin32(
+                    preflightInputs, allowHydration, "preflight")) {
+                return TargetFailure(std::move(*refusal));
+            }
+        }
+
         const auto candidates = BuildLyricsFileCandidates(
             nativePath, filename, format,
             filename.empty() ? TryGetTrackInfoForPath(nativePath) : metadb_info_container::ptr());
         if (candidates.empty()) {
             return TargetFailure("Cannot derive a lyrics filename; specify filename", ApiErrorCode::INVALID_PARAMS);
         }
-        return WriteLyricsFile(candidates.front().wstring(), lyricsText, contextAudioPath);
+        return WriteLyricsFile(candidates.front().wstring(), lyricsText, contextAudioPath, allowHydration);
     }
 
     //==========================================================================
@@ -513,6 +587,7 @@ namespace {
     api::Result<lyrics::SaveResult> LyricsSave(const lyrics::SaveParams& p) {
         const std::string filename = p.filename.value_or("");
         if (!IsValidLyricsFilename(filename)) return api::Fail(kInvalidFilenameError, ApiErrorCode::INVALID_PARAMS);
+        const bool allowHydration = p.allowHydration.value_or(false);
 
         // Security context handed to the write gate. Its same-directory trust rule
         // takes the parent of this value; a "file://D:\..." string makes that throw
@@ -537,15 +612,17 @@ namespace {
         }
 
         auto write = [&](const std::string& t) -> TargetOutcome {
-            if (t == "file") return WriteFileTarget(p.path, filename, p.format, p.lyrics, contextAudioPath);
-            return WriteEmbeddedLyrics(p.path, p.tagName, p.lyrics);
+            if (t == "file") {
+                return WriteFileTarget(p.path, filename, p.format, p.lyrics, contextAudioPath, allowHydration);
+            }
+            return WriteEmbeddedLyrics(p.path, p.tagName, p.lyrics, allowHydration);
         };
 
         // Single target: flat result
         if (targets.size() == 1) {
             const TargetOutcome outcome = write(*targets.begin());
             if (!outcome.ok) {
-                json::object_t extra;
+                json::object_t extra = outcome.extra;
                 if (!outcome.receipt.is_null()) {
                     for (const auto& [key, value] : outcome.receipt.items()) {
                         if (key != "success" && key != "error" && key != "code") extra[key] = value;
@@ -556,9 +633,13 @@ namespace {
             lyrics::SaveResult result;
             if (outcome.receipt.is_null()) {
                 result.savedTo = outcome.savedTo;
+                result.requestId = outcome.requestId;
                 return result;
             }
             const json& r = outcome.receipt;
+            if (r.contains("requestId") && r["requestId"].is_number_integer()) {
+                result.requestId = r["requestId"].get<std::int64_t>();
+            }
             if (r.contains("dispatched")) result.dispatched = r["dispatched"].get<bool>();
             if (r.contains("path")) result.path = r["path"].get<std::string>();
             if (r.contains("handlePath")) result.handlePath = r["handlePath"].get<std::string>();
@@ -576,13 +657,24 @@ namespace {
             return result;
         }
 
-        // Multiple targets: every target's own envelope under its name
+        // Multiple targets: run `file` before `embedded` so filename derivation (if needed)
+        // finishes before the async tag rewrite touches the audio file.
+        std::vector<std::string> orderedTargets;
+        if (targets.contains("file")) orderedTargets.emplace_back("file");
+        if (targets.contains("embedded")) orderedTargets.emplace_back("embedded");
+
         std::map<std::string, json> results;
         bool anySuccess = false;
-        for (const std::string& t : targets) {
+        std::optional<std::int64_t> fileRequestId;
+        std::optional<std::int64_t> embeddedRequestId;
+        for (const std::string& t : orderedTargets) {
             const TargetOutcome outcome = write(t);
             results[t] = OutcomeToEnvelope(outcome);
-            if (outcome.ok) anySuccess = true;
+            if (outcome.ok) {
+                anySuccess = true;
+                if (t == "embedded") embeddedRequestId = outcome.requestId;
+                if (t == "file") fileRequestId = outcome.requestId;
+            }
         }
 
         if (!anySuccess) {
@@ -590,6 +682,7 @@ namespace {
                              {{"results", json(results)}});
         }
         lyrics::SaveResult result;
+        result.requestId = embeddedRequestId ? embeddedRequestId : fileRequestId;
         result.results = std::move(results);
         return result;
     }

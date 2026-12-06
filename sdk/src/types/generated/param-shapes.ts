@@ -1560,7 +1560,8 @@ export const API_PARAM_SHAPES: { readonly [M in keyof ApiParamsMap]: ParamShape 
             "target": null,
             "filename": null,
             "tagName": null,
-            "format": null
+            "format": null,
+            "allowHydration": null
         },
         "required": [
             "path",
