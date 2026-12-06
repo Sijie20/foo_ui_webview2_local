@@ -83,8 +83,9 @@ npm start
 | `FB2K_CDP_PORT` | `9222` | WebView2 CDP debugging port |
 | `FB2K_CDP_HOST` | `localhost` | WebView2 CDP host address |
 | `FB2K_CDP_TARGET_URL` | — | Part of the page URL to attach to, when several WebView2 pages share the port |
-| `FB2K_READ_ONLY` | off | `1` or `true` registers only the read-only tools |
-| `FB2K_ENABLE_EVAL` | off | `1` or `true` registers `fb2k_page_evaluate`, which runs arbitrary JavaScript in the page |
+| `FB2K_TOOL_PROFILE` | `user` | Tool profile: `user` (default; omits page tools and dev-only actions `metadata.readRaw`/`metadata.identity`) or `dev` (exposes all bridge actions and page tools). Unrecognized values warn and fall back to `user` |
+| `FB2K_READ_ONLY` | off | `1` or `true` registers only the read-only tools (orthogonal to `FB2K_TOOL_PROFILE`) |
+| `FB2K_ENABLE_EVAL` | off | `1` or `true` registers `fb2k_page_evaluate` in `dev` profile (warned and ignored in `user` profile) |
 | `FB2K_MAX_RESPONSE_CHARS` | `100000` | Longest text result, in characters; a longer one is cut and marked |
 | `FB2K_MAX_IMAGE_BYTES` | `3932160` | Largest cover sent as an image, in bytes (3.75 MiB); a larger one is left out and the result says so |
 
@@ -340,12 +341,19 @@ Change track files: write tags to one file or many (a `null` value removes a tag
 
 ### Page tools
 
-These work on the WebView2 page through CDP rather than through a bridge method.
+These work on the WebView2 page through CDP rather than through a bridge method. They are registered only when `FB2K_TOOL_PROFILE=dev` (omitted in the default `user` profile).
 
 | Tool | Params | Description |
 |------|--------|-------------|
 | `fb2k_page_inspect` | `action`, `fullPage?`, `limit?` | Read-only. `screenshot` returns a PNG (`fullPage` for the whole page); `domSnapshot` a simplified DOM tree; `consoleMessages` the page's recent console messages and uncaught exceptions, the last 200 kept (`limit`, default 100) |
-| `fb2k_page_evaluate` | `expression` | Run a JavaScript expression in the page. Registered only with `FB2K_ENABLE_EVAL=1`, and not in read-only mode |
+| `fb2k_page_evaluate` | `expression` | Run a JavaScript expression in the page. Registered only with `FB2K_TOOL_PROFILE=dev` and `FB2K_ENABLE_EVAL=1`, and not in read-only mode |
+
+### Guarded metadata writes
+
+In both `user` and `dev` profiles, `metadata.write` and `metadata.writeBatch` run a deterministic write guard:
+1. Check `metadata.writeLocks` first and return a structured `WRITE_LOCKED` error without dispatching if any target file is locked.
+2. Dispatch the write and poll `metadata.writeStatus` every 200 ms up to an 8000 ms budget.
+3. Return a synthesized receipt carrying `writeStatus` once a terminal phase (`applied`, `rejected`, or `cancelled`) is reached, or return `{ requestId, writeStatus: { phase: "pending", ... } }` on timeout without re-dispatching.
 
 ### Limits
 
@@ -437,7 +445,8 @@ mcp/
 │   ├── index.ts              # MCP server entry point
 │   ├── cdp-client.ts         # CDP connection management (auto-discovery, reconnect, timeout)
 │   ├── bridge-executor.ts    # fb2k.invoke() wrapper
-│   ├── bridge-tools.ts       # Bridge tool registration and per-action validation
+│   ├── bridge-tools.ts       # Bridge tool registration, profile filtering and per-action validation
+│   ├── write-guard.ts        # Lock pre-check and writeStatus polling for metadata.write/writeBatch
 │   ├── page-tools.ts         # fb2k_page_inspect and fb2k_page_evaluate
 │   ├── rate-limit.ts         # Call budget shared by every tool
 │   ├── tool-results.ts       # Text, JSON and error results, with the size cap

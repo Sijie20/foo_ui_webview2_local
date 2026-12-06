@@ -8,20 +8,145 @@ import {
     type BridgeExecutor,
 } from "./bridge-executor.js";
 import { getValidRequestId } from "./guarded-stdio-transport.js";
+import { logger } from "./logger.js";
+import { registerPageTools, type PageAccess } from "./page-tools.js";
 import { withRateLimit, type CallRateLimiter } from "./rate-limit.js";
 import { errorResult, type ResultLimits } from "./tool-results.js";
 import {
     buildToolInputSchema,
     findUnsafeObjectStructureIssue,
 } from "./tool-schema.js";
-import type { InputSchema, ToolDefinition } from "./types.js";
+import type { InputSchema, SchemaProperty, ToolDefinition } from "./types.js";
+import {
+    createGuardedWriteHandler,
+    isGuardedWriteMethod,
+    type WriteGuardOptions,
+} from "./write-guard.js";
+
+/** Tool exposure profile controlled by `FB2K_TOOL_PROFILE`. */
+export type ToolProfile = "user" | "dev";
+
+/** Bridge actions exposed only in the `dev` profile and pruned from `user`. */
+export const DEV_ONLY_ACTIONS: ReadonlySet<string> = new Set([
+    "metadata.readRaw",
+    "metadata.identity",
+]);
+
+/**
+ * Resolves `FB2K_TOOL_PROFILE`, failing closed to `"user"` on unrecognized values.
+ */
+export function resolveToolProfile(
+    raw: string | undefined,
+    warn: (msg: string, data?: Record<string, unknown>) => void = logger.warn
+): ToolProfile {
+    if (raw === undefined || raw === "" || raw === "user") return "user";
+    if (raw === "dev") return "dev";
+    warn("ignoring FB2K_TOOL_PROFILE: expected 'user' or 'dev', falling back to 'user'", { value: raw });
+    return "user";
+}
+
+/**
+ * Filters bridge tool definitions for the selected profile.
+ *
+ * In `"dev"` mode, returns `tools` unchanged.
+ * In `"user"` mode, removes {@link DEV_ONLY_ACTIONS} consistently from each tool's
+ * `actions` map, `inputSchema.properties.action.enum`, `inputSchema.properties`
+ * (dropping orphaned parameters), `inputSchema.required`, and action bullet lines
+ * in `description`. Tools left with zero actions are omitted.
+ */
+export function filterToolsForProfile(
+    tools: readonly ToolDefinition[],
+    profile: ToolProfile
+): readonly ToolDefinition[] {
+    if (profile === "dev") return tools;
+
+    const filtered: ToolDefinition[] = [];
+    for (const tool of tools) {
+        const removed = new Set(
+            Object.keys(tool.actions).filter((api) => DEV_ONLY_ACTIONS.has(api))
+        );
+        if (removed.size === 0) {
+            filtered.push(tool);
+            continue;
+        }
+
+        const remainingEntries = Object.entries(tool.actions).filter(([api]) => !removed.has(api));
+        if (remainingEntries.length === 0) continue;
+
+        const remainingActions = Object.fromEntries(remainingEntries);
+        const remainingNames = remainingEntries.map(([api]) => api);
+
+        const usedParams = new Set<string>(["action"]);
+        for (const [, action] of remainingEntries) {
+            for (const key of Object.keys(action.inputSchema.properties)) {
+                usedParams.add(key);
+            }
+        }
+
+        const properties: Record<string, SchemaProperty> = {};
+        for (const [key, prop] of Object.entries(tool.inputSchema.properties)) {
+            if (!usedParams.has(key)) continue;
+            if (key === "action" && prop.type === "string") {
+                const filteredEnum = prop.enum
+                    ? prop.enum.filter((value) => !removed.has(value))
+                    : remainingNames;
+                properties[key] = { ...prop, enum: filteredEnum };
+            } else {
+                properties[key] = prop;
+            }
+        }
+
+        const required = tool.inputSchema.required?.filter((key) => Object.hasOwn(properties, key));
+        const inputSchema: InputSchema = {
+            type: tool.inputSchema.type,
+            properties,
+            ...(required && required.length > 0 ? { required } : {}),
+        };
+
+        filtered.push({
+            ...tool,
+            description: pruneDescriptionActionLines(tool.description, removed),
+            inputSchema,
+            actions: remainingActions,
+        });
+    }
+    return filtered;
+}
+
+function pruneDescriptionActionLines(description: string, removed: ReadonlySet<string>): string {
+    return description
+        .split("\n")
+        .filter((line) => {
+            const match = /^- ([^\s(:]+)/.exec(line);
+            return !(match && removed.has(match[1]));
+        })
+        .join("\n");
+}
+
+/** Execution limits and write-guard overrides for bridge action handlers. */
+export interface ActionToolHandlerOptions extends ResultLimits {
+    /** Optional overrides for guarded metadata write polling and clock behavior. */
+    writeGuard?: WriteGuardOptions;
+}
 
 /** Registration options and result size limits for bridge tools. */
-export interface BridgeToolOptions extends ResultLimits {
+export interface BridgeToolOptions extends ActionToolHandlerOptions {
     /** When true, registers only tools whose actions do not modify state (`readOnlyHint: true`). */
     readOnly?: boolean;
+    /** Tool exposure profile; defaults to `"dev"` when omitted on direct calls (the CLI entry point defaults to `"user"`). */
+    profile?: ToolProfile;
     /** Rate limiter applied to tool executions; omitted if calls are unthrottled. */
     limiter?: CallRateLimiter;
+}
+
+/** Combined registration options for bridge and page tools on an MCP server. */
+export interface ServerToolOptions extends BridgeToolOptions {
+    /** Active tool profile (`"user"` omits page tools and dev-only bridge actions). */
+    profile: ToolProfile;
+    /** Enables `fb2k_page_evaluate` in `"dev"` profile when not read-only; warned and ignored in `"user"` profile. */
+    enableEval?: boolean;
+    /** Warning sink for ignored incompatible options (defaults to `logger.warn`). */
+    warn?: (msg: string, data?: Record<string, unknown>) => void;
 }
 
 /**
@@ -40,8 +165,9 @@ export function registerBridgeTools(
     tools: readonly ToolDefinition[],
     options: BridgeToolOptions = {}
 ): string[] {
+    const scopedTools = filterToolsForProfile(tools, options.profile ?? "dev");
     const registered: string[] = [];
-    for (const tool of tools) {
+    for (const tool of scopedTools) {
         if (options.readOnly && !tool.annotations.readOnlyHint) continue;
         server.registerTool(tool.name, {
             description: tool.description,
@@ -51,6 +177,32 @@ export function registerBridgeTools(
         registered.push(tool.name);
     }
     return registered;
+}
+
+/**
+ * Registers both bridge tools and profile-gated page tools on the MCP server.
+ */
+export function registerServerTools(
+    server: McpServer,
+    bridge: Pick<BridgeExecutor, "call"> & PageAccess,
+    tools: readonly ToolDefinition[],
+    options: ServerToolOptions
+): string[] {
+    const warn = options.warn ?? logger.warn;
+    if (options.profile === "user" && options.enableEval) {
+        warn("ignoring FB2K_ENABLE_EVAL in user profile", { profile: options.profile });
+    }
+    return [
+        ...registerBridgeTools(server, bridge, tools, options),
+        ...(options.profile === "dev"
+            ? registerPageTools(server, bridge, {
+                readOnly: options.readOnly,
+                enableEval: options.enableEval,
+                maxResponseChars: options.maxResponseChars,
+                limiter: options.limiter,
+            })
+            : []),
+    ];
 }
 
 /**
@@ -66,15 +218,20 @@ export function registerBridgeTools(
 export function createActionToolHandler(
     bridge: Pick<BridgeExecutor, "call">,
     tool: ToolDefinition,
-    limits: ResultLimits = {}
+    options: ActionToolHandlerOptions = {}
 ): (args: Record<string, unknown>) => Promise<CallToolResult> {
     const actions = new Map(Object.entries(tool.actions).map(([method, action]) => [method, {
         schema: buildToolInputSchema(action.inputSchema),
-        call: createBridgeToolHandler(bridge, method, {
-            maxResponseChars: limits.maxResponseChars,
-            maxImageBytes: limits.maxImageBytes,
-            image: action.image,
-        }),
+        call: isGuardedWriteMethod(method)
+            ? createGuardedWriteHandler(bridge, method, {
+                maxResponseChars: options.maxResponseChars,
+                ...options.writeGuard,
+            })
+            : createBridgeToolHandler(bridge, method, {
+                maxResponseChars: options.maxResponseChars,
+                maxImageBytes: options.maxImageBytes,
+                image: action.image,
+            }),
         takes: describeParams(action.inputSchema),
     }]));
     return async (args) => {

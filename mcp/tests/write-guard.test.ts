@@ -1,0 +1,386 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { describe, expect, it, vi } from "vitest";
+
+import type { BridgeResult } from "../src/bridge-executor.js";
+import {
+    guardBridgeTransport,
+    registerBridgeTools,
+    type ToolProfile,
+} from "../src/bridge-tools.js";
+import { bridgeTools } from "../src/generated/bridge-tools.js";
+import {
+    createGuardedWriteHandler,
+    DEFAULT_WRITE_POLL_BUDGET_MS,
+    DEFAULT_WRITE_POLL_INTERVAL_MS,
+    findLockConflicts,
+    normalizeWriteTargetPath,
+    type WriteGuardOptions,
+} from "../src/write-guard.js";
+
+function createFakeClock() {
+    let current = 0;
+    const sleeps: number[] = [];
+    return {
+        now: () => current,
+        sleep: async (ms: number) => {
+            sleeps.push(ms);
+            current += ms;
+        },
+        sleeps,
+        elapsed: () => current,
+    };
+}
+
+function resultText(result: CallToolResult | Awaited<ReturnType<Client["callTool"]>>): string {
+    return ((result.content ?? []) as Array<{ type: string; text?: string }>)
+        .map((c) => c.text ?? "")
+        .join("\n");
+}
+
+async function createTrackWriteHarness(
+    callImpl: (method: string, params?: Record<string, unknown>) => Promise<BridgeResult>,
+    options: { profile?: ToolProfile; maxResponseChars?: number; writeGuard?: WriteGuardOptions } = {}
+) {
+    const server = new McpServer({ name: "write-guard-test-server", version: "1.0.0" });
+    const client = new Client(
+        { name: "write-guard-test-client", version: "1.0.0" },
+        { capabilities: {} }
+    );
+    const call = vi.fn(callImpl);
+    registerBridgeTools(server, { call }, bridgeTools, options);
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(guardBridgeTransport(serverTransport));
+    await client.connect(clientTransport);
+    return {
+        client,
+        call,
+        async close() {
+            await client.close();
+            await server.close();
+        },
+    };
+}
+
+describe("write-guard path normalization & lock matching", () => {
+    it("normalizes slashes, casing, file:// prefixes, and subsong suffixes consistently", () => {
+        expect(normalizeWriteTargetPath("D:/Music/Album/01.flac")).toBe("d:\\music\\album\\01.flac");
+        expect(normalizeWriteTargetPath("file://D:\\Music\\Album\\01.flac")).toBe("d:\\music\\album\\01.flac");
+        expect(normalizeWriteTargetPath("file:///D:/Music/Album/01.flac")).toBe("d:\\music\\album\\01.flac");
+        expect(normalizeWriteTargetPath("D:\\Music\\disc.cue|subsong:2")).toBe("d:\\music\\disc.cue");
+        expect(normalizeWriteTargetPath("D:\\Music\\disc.cue#2")).toBe("d:\\music\\disc.cue");
+        expect(normalizeWriteTargetPath("D:\\Music\\Track #1.flac")).toBe("d:\\music\\track #1.flac");
+    });
+
+    it("matches active locks via path, handlePath, or path:-prefixed key", () => {
+        const holder = {
+            key: "path:d:\\music\\locked.flac",
+            path: "D:\\Music\\locked.flac",
+            handlePath: "file://D:\\Music\\locked.flac",
+            subsong: 0,
+            requestId: 9,
+            since: 1700000000000,
+        };
+        expect(findLockConflicts(["d:/music/locked.flac|subsong:1"], [holder])).toEqual([
+            { path: "d:/music/locked.flac|subsong:1", holder },
+        ]);
+        expect(findLockConflicts(["D:\\Music\\other.flac"], [holder])).toEqual([]);
+    });
+});
+
+describe("guarded metadata write sequence", () => {
+    it("branch 1 (lock conflict): intercepts metadata.write and does not dispatch", async () => {
+        const holder = {
+            key: "id:ABCD:1234",
+            path: "D:\\Music\\song.flac",
+            handlePath: "file://D:\\Music\\song.flac",
+            subsong: 0,
+            requestId: 41,
+            since: 1700000001000,
+        };
+        const call = vi.fn(async (method: string): Promise<BridgeResult> => {
+            if (method === "metadata.writeLocks") {
+                return { success: true, data: { locks: [holder] } };
+            }
+            throw new Error(`unexpected bridge call: ${method}`);
+        });
+
+        const handler = createGuardedWriteHandler({ call }, "metadata.write");
+        const result = await handler({
+            path: "d:/music/song.flac",
+            tags: { TITLE: "New Title" },
+            cueIndex: -1,
+        });
+
+        expect(result.isError).toBe(true);
+        const body = resultText(result);
+        expect(body).toContain("Code: WRITE_LOCKED");
+        expect(body).toContain('"requestId":41');
+        expect(call).toHaveBeenCalledTimes(1);
+        expect(call).toHaveBeenCalledWith("metadata.writeLocks", {});
+    });
+
+    it("branch 1 (lock conflict): intercepts metadata.writeBatch when any item conflicts and reports busy list", async () => {
+        const holder = {
+            key: "path:d:\\music\\b.flac",
+            path: "D:\\Music\\b.flac",
+            handlePath: "file://D:\\Music\\b.flac",
+            subsong: 0,
+            requestId: 52,
+            since: 1700000002000,
+        };
+        const call = vi.fn(async (method: string): Promise<BridgeResult> => {
+            if (method === "metadata.writeLocks") {
+                return { success: true, data: { locks: [holder] } };
+            }
+            throw new Error(`unexpected bridge call: ${method}`);
+        });
+
+        const handler = createGuardedWriteHandler({ call }, "metadata.writeBatch");
+        const result = await handler({
+            items: [
+                { path: "D:\\Music\\a.flac", tags: { TITLE: "A" }, cueIndex: -1 },
+                { path: "file://D:\\Music\\b.flac", tags: { TITLE: "B" }, cueIndex: -1 },
+            ],
+        });
+
+        expect(result.isError).toBe(true);
+        const body = resultText(result);
+        expect(body).toContain("Code: WRITE_LOCKED");
+        expect(body).toContain('"busy"');
+        expect(body).toContain('"requestId":52');
+        expect(call).toHaveBeenCalledTimes(1);
+    });
+
+    it("branch 2 (applied): polls every 200ms until applied and returns synthesized receipt", async () => {
+        const clock = createFakeClock();
+        let statusPolls = 0;
+        const call = vi.fn(async (method: string, params?: Record<string, unknown>): Promise<BridgeResult> => {
+            if (method === "metadata.writeLocks") {
+                return {
+                    success: true,
+                    data: {
+                        locks: [{ path: "D:\\Music\\unrelated.flac", requestId: 1 }],
+                    },
+                };
+            }
+            if (method === "metadata.write") {
+                return {
+                    success: true,
+                    data: {
+                        path: params?.path,
+                        dispatched: true,
+                        tagsSet: 1,
+                        tagsRemoved: 0,
+                        requestId: 101,
+                    },
+                };
+            }
+            if (method === "metadata.writeStatus") {
+                statusPolls += 1;
+                if (statusPolls < 3) {
+                    return { success: true, data: { requestId: 101, phase: "pending" } };
+                }
+                return {
+                    success: true,
+                    data: {
+                        requestId: 101,
+                        phase: "applied",
+                        code: 0,
+                        status: "success",
+                        completedAt: 1700000005000,
+                    },
+                };
+            }
+            throw new Error(`unexpected method ${method}`);
+        });
+
+        const handler = createGuardedWriteHandler({ call }, "metadata.write", {
+            now: clock.now,
+            sleep: clock.sleep,
+        });
+        const result = await handler({
+            path: "D:\\Music\\track.flac",
+            tags: { TITLE: "Updated" },
+            cueIndex: -1,
+        });
+
+        expect(result.isError).not.toBe(true);
+        const parsed = JSON.parse(resultText(result));
+        expect(parsed).toEqual({
+            path: "D:\\Music\\track.flac",
+            dispatched: true,
+            tagsSet: 1,
+            tagsRemoved: 0,
+            requestId: 101,
+            writeStatus: {
+                requestId: 101,
+                phase: "applied",
+                code: 0,
+                status: "success",
+                completedAt: 1700000005000,
+            },
+        });
+        expect(clock.sleeps).toEqual([
+            DEFAULT_WRITE_POLL_INTERVAL_MS,
+            DEFAULT_WRITE_POLL_INTERVAL_MS,
+        ]);
+        expect(call.mock.calls.map(([m]) => m)).toEqual([
+            "metadata.writeLocks",
+            "metadata.write",
+            "metadata.writeStatus",
+            "metadata.writeStatus",
+            "metadata.writeStatus",
+        ]);
+    });
+
+    it("branch 3 (rejected / cancelled): returns terminal synthesized receipt immediately without re-dispatch", async () => {
+        for (const terminal of [
+            { phase: "rejected", code: 2, status: "error" },
+            { phase: "cancelled", code: 1, status: "aborted" },
+        ]) {
+            const clock = createFakeClock();
+            const call = vi.fn(async (method: string): Promise<BridgeResult> => {
+                if (method === "metadata.writeLocks") return { success: true, data: { locks: [] } };
+                if (method === "metadata.write") {
+                    return { success: true, data: { path: "D:\\Music\\ro.flac", dispatched: true, requestId: 202 } };
+                }
+                if (method === "metadata.writeStatus") {
+                    return { success: true, data: { requestId: 202, ...terminal } };
+                }
+                throw new Error(`unexpected method ${method}`);
+            });
+
+            const handler = createGuardedWriteHandler({ call }, "metadata.write", {
+                now: clock.now,
+                sleep: clock.sleep,
+            });
+            const result = await handler({ path: "D:\\Music\\ro.flac", tags: { TITLE: "X" }, cueIndex: -1 });
+
+            expect(result.isError, terminal.phase).not.toBe(true);
+            const parsed = JSON.parse(resultText(result));
+            expect(parsed.requestId).toBe(202);
+            expect(parsed.writeStatus).toEqual({ requestId: 202, ...terminal });
+            expect(clock.sleeps).toEqual([]);
+            expect(call.mock.calls.filter(([m]) => m === "metadata.write")).toHaveLength(1);
+        }
+    });
+
+    it("branch 4 (polling timeout): stops at 8000ms budget, returns pending with requestId, and never re-dispatches", async () => {
+        const clock = createFakeClock();
+        const call = vi.fn(async (method: string): Promise<BridgeResult> => {
+            if (method === "metadata.writeLocks") return { success: true, data: { locks: [] } };
+            if (method === "metadata.writeBatch") {
+                return {
+                    success: true,
+                    data: { successCount: 2, failCount: 0, errors: [], requestId: 303 },
+                };
+            }
+            if (method === "metadata.writeStatus") {
+                return { success: true, data: { requestId: 303, phase: "pending", dispatchedAt: 1700000010000 } };
+            }
+            throw new Error(`unexpected method ${method}`);
+        });
+
+        const handler = createGuardedWriteHandler({ call }, "metadata.writeBatch", {
+            now: clock.now,
+            sleep: clock.sleep,
+        });
+        const result = await handler({
+            items: [
+                { path: "D:\\Music\\1.flac", tags: { ALBUM: "X" }, cueIndex: -1 },
+                { path: "D:\\Music\\2.flac", tags: { ALBUM: "X" }, cueIndex: -1 },
+            ],
+        });
+
+        expect(result.isError).not.toBe(true);
+        const parsed = JSON.parse(resultText(result));
+        expect(parsed.requestId).toBe(303);
+        expect(parsed.writeStatus).toEqual({
+            requestId: 303,
+            phase: "pending",
+            dispatchedAt: 1700000010000,
+        });
+        expect(clock.elapsed()).toBe(DEFAULT_WRITE_POLL_BUDGET_MS);
+        expect(clock.sleeps.every((ms) => ms === DEFAULT_WRITE_POLL_INTERVAL_MS)).toBe(true);
+        expect(clock.sleeps).toHaveLength(DEFAULT_WRITE_POLL_BUDGET_MS / DEFAULT_WRITE_POLL_INTERVAL_MS);
+        // Exactly one dispatch — never retried on timeout.
+        expect(call.mock.calls.filter(([m]) => m === "metadata.writeBatch")).toHaveLength(1);
+    });
+
+    it("enforces write guard in both user and dev profiles and honors maxResponseChars", async () => {
+        for (const profile of ["user", "dev"] as const) {
+            const clock = createFakeClock();
+            const h = await createTrackWriteHarness(
+                async (method) => {
+                    if (method === "metadata.writeLocks") return { success: true, data: { locks: [] } };
+                    if (method === "metadata.write") {
+                        return {
+                            success: true,
+                            data: { path: "D:\\Music\\a.flac", dispatched: true, note: "x".repeat(80), requestId: 77 },
+                        };
+                    }
+                    if (method === "metadata.writeStatus") {
+                        return { success: true, data: { requestId: 77, phase: "applied", code: 0, status: "success" } };
+                    }
+                    return { success: true, data: { ok: true } };
+                },
+                {
+                    profile,
+                    maxResponseChars: 50,
+                    writeGuard: { now: clock.now, sleep: clock.sleep },
+                }
+            );
+            try {
+                const res = await h.client.callTool({
+                    name: "fb2k_track_write",
+                    arguments: {
+                        action: "metadata.write",
+                        path: "D:\\Music\\a.flac",
+                        tags: { TITLE: "Hello" },
+                    },
+                });
+                expect(res.isError, profile).not.toBe(true);
+                expect(resultText(res), profile).toContain("[Truncated:");
+                expect(h.call.mock.calls.map(([m]) => m), profile).toEqual([
+                    "metadata.writeLocks",
+                    "metadata.write",
+                    "metadata.writeStatus",
+                ]);
+            } finally {
+                await h.close();
+            }
+        }
+    });
+
+    it("skips writeStatus polling on undispatched no-op receipts and fails closed when writeLocks errors", async () => {
+        const noOpCall = vi.fn(async (method: string): Promise<BridgeResult> => {
+            if (method === "metadata.writeLocks") return { success: true, data: { locks: [] } };
+            if (method === "metadata.write") {
+                return { success: true, data: { path: "D:\\Music\\a.flac", note: "No tags to update", requestId: 88 } };
+            }
+            throw new Error(`unexpected call ${method}`);
+        });
+        const noOpHandler = createGuardedWriteHandler({ call: noOpCall }, "metadata.write");
+        const noOpRes = await noOpHandler({ path: "D:\\Music\\a.flac", tags: {}, cueIndex: -1 });
+        expect(noOpRes.isError).not.toBe(true);
+        expect(JSON.parse(resultText(noOpRes))).toEqual({
+            path: "D:\\Music\\a.flac",
+            note: "No tags to update",
+            requestId: 88,
+        });
+        expect(noOpCall.mock.calls.map(([m]) => m)).toEqual(["metadata.writeLocks", "metadata.write"]);
+
+        const failedLocksCall = vi.fn(async (): Promise<BridgeResult> => ({
+            success: false,
+            error: "CDP disconnected",
+        }));
+        const failHandler = createGuardedWriteHandler({ call: failedLocksCall }, "metadata.write");
+        const failRes = await failHandler({ path: "D:\\Music\\a.flac", tags: { TITLE: "A" }, cueIndex: -1 });
+        expect(failRes.isError).toBe(true);
+        expect(resultText(failRes)).toContain("Error: CDP disconnected");
+        expect(failedLocksCall).toHaveBeenCalledTimes(1);
+    });
+});

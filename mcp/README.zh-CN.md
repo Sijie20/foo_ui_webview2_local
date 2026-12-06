@@ -83,8 +83,9 @@ npm start
 | `FB2K_CDP_PORT` | `9222` | WebView2 CDP 调试端口 |
 | `FB2K_CDP_HOST` | `localhost` | WebView2 CDP 主机地址 |
 | `FB2K_CDP_TARGET_URL` | — | 同一端口上有多个 WebView2 页面时，要连接的页面 URL 的一部分 |
-| `FB2K_READ_ONLY` | 关 | 设为 `1` 或 `true` 时只注册只读工具 |
-| `FB2K_ENABLE_EVAL` | 关 | 设为 `1` 或 `true` 时注册 `fb2k_page_evaluate`，它能在页面里执行任意 JavaScript |
+| `FB2K_TOOL_PROFILE` | `user` | 工具档位：`user`（默认，不注册页面工具并裁剪开发态 action `metadata.readRaw`/`metadata.identity`）或 `dev`（完整暴露全部桥接 action 与页面工具）；非法值记告警并回落 `user` |
+| `FB2K_READ_ONLY` | 关 | 设为 `1` 或 `true` 时只注册只读工具（与 `FB2K_TOOL_PROFILE` 正交） |
+| `FB2K_ENABLE_EVAL` | 关 | 在 `dev` 档下设为 `1` 或 `true` 时注册 `fb2k_page_evaluate`（`user` 档下记告警并忽略） |
 | `FB2K_MAX_RESPONSE_CHARS` | `100000` | 文本结果的最大字符数；超出部分被截断并附说明 |
 | `FB2K_MAX_IMAGE_BYTES` | `3932160` | 以图片返回的封面最多多少字节（3.75 MiB）；更大的封面不附上，结果里会说明 |
 
@@ -334,12 +335,19 @@ npm start
 
 ### 页面工具
 
-下面两个工具经 CDP 操作 WebView2 页面，不走 Bridge 方法。
+下面两个工具经 CDP 操作 WebView2 页面，不走 Bridge 方法。仅在 `FB2K_TOOL_PROFILE=dev` 时注册（默认 `user` 档整组不注册）。
 
 | 工具 | 参数 | 说明 |
 |------|------|------|
 | `fb2k_page_inspect` | `action`、`fullPage?`、`limit?` | 只读。`screenshot` 返回 PNG 截图（`fullPage` 截整个页面）；`domSnapshot` 返回简化的 DOM 树；`consoleMessages` 返回页面最近的控制台消息与未捕获异常，保留最近 200 条（`limit` 默认 100） |
-| `fb2k_page_evaluate` | `expression` | 在页面里执行 JavaScript 表达式。只在 `FB2K_ENABLE_EVAL=1` 且不在只读模式时注册 |
+| `fb2k_page_evaluate` | `expression` | 在页面里执行 JavaScript 表达式。只在 `FB2K_TOOL_PROFILE=dev`、`FB2K_ENABLE_EVAL=1` 且不在只读模式时注册 |
+
+### 元数据写操作安全序
+
+`user` 与 `dev` 两档下，`metadata.write` 与 `metadata.writeBatch` 均经过确定性写保护包装：
+1. 先查询 `metadata.writeLocks`，若与目标文件锁冲突则直接返回结构化 `WRITE_LOCKED` 错误且不派发。
+2. 派发后按 200 ms 间隔轮询 `metadata.writeStatus`（总预算 8000 ms）。
+3. 到达终态（`applied`、`rejected`、`cancelled`）后返回附带 `writeStatus` 的合成回执；超预算则返回包含 `requestId` 与 `writeStatus.phase: "pending"` 的回执且不重发。
 
 ### 限制
 
@@ -423,7 +431,8 @@ mcp/
 │   ├── index.ts              # MCP Server 入口
 │   ├── cdp-client.ts         # CDP 连接管理（自动发现、重连、超时）
 │   ├── bridge-executor.ts    # fb2k.invoke() 封装
-│   ├── bridge-tools.ts       # Bridge 工具注册与逐 action 校验
+│   ├── bridge-tools.ts       # Bridge 工具注册、档位裁剪与逐 action 校验
+│   ├── write-guard.ts        # metadata.write/writeBatch 锁预检与状态轮询包装
 │   ├── page-tools.ts         # fb2k_page_inspect 与 fb2k_page_evaluate
 │   ├── rate-limit.ts         # 所有工具共用的调用配额
 │   ├── tool-results.ts       # 文本、JSON 与错误结果，含长度上限
