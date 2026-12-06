@@ -83,7 +83,7 @@ npm start
 | `FB2K_CDP_PORT` | `9222` | WebView2 CDP debugging port |
 | `FB2K_CDP_HOST` | `localhost` | WebView2 CDP host address |
 | `FB2K_CDP_TARGET_URL` | — | Part of the page URL to attach to, when several WebView2 pages share the port |
-| `FB2K_TOOL_PROFILE` | `user` | Tool profile: `user` (default; omits page tools and dev-only actions `metadata.readRaw`/`metadata.identity`) or `dev` (exposes all bridge actions and page tools). Unrecognized values warn and fall back to `user` |
+| `FB2K_TOOL_PROFILE` | `user` | Tool profile: `user` (default; omits page tools and dev-only actions `metadata.readRaw`/`metadata.identity`/`playlist.setSelection`/`playlist.deselectAll`) or `dev` (exposes all bridge actions and page tools). Unrecognized values warn and fall back to `user` |
 | `FB2K_READ_ONLY` | off | `1` or `true` registers only the read-only tools (orthogonal to `FB2K_TOOL_PROFILE`) |
 | `FB2K_ENABLE_EVAL` | off | `1` or `true` registers `fb2k_page_evaluate` in `dev` profile (warned and ignored in `user` profile) |
 | `FB2K_MAX_RESPONSE_CHARS` | `100000` | Longest text result, in characters; a longer one is cut and marked |

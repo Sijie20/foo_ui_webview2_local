@@ -35,15 +35,14 @@ export class BridgeExecutor {
         try {
             const result = await this.cdp.invoke(method, params);
             if (isHandlerFailure(result)) {
+                const details = extractFailureDetails(result, FAILURE_ENVELOPE_BASE_KEYS);
                 return {
                     success: false,
                     error: typeof result.error === "string" && result.error.length > 0
                         ? result.error
                         : `Bridge method '${method}' returned success:false`,
                     ...(typeof result.code === "string" ? { code: result.code } : {}),
-                    ...(Object.prototype.hasOwnProperty.call(result, "details")
-                        ? { details: result.details }
-                        : {}),
+                    ...(details !== undefined ? { details } : {}),
                 };
             }
             return {
@@ -95,17 +94,75 @@ function isHandlerFailure(value: unknown): value is Record<string, unknown> & {
         && (value as Record<string, unknown>).success === false;
 }
 
+const FAILURE_ENVELOPE_BASE_KEYS = new Set(["success", "error", "code", "details"]);
+const FAILURE_RESULT_BASE_KEYS = new Set(["success", "data", "error", "code", "details"]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function setOwnProperty(target: Record<string, unknown>, key: string, value: unknown): void {
+    Object.defineProperty(target, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+    });
+}
+
+function extractFailureDetails(
+    source: Record<string, unknown>,
+    reservedKeys: ReadonlySet<string>
+): unknown {
+    const extras: Record<string, unknown> = {};
+    let hasExtras = false;
+    for (const [key, value] of Object.entries(source)) {
+        if (reservedKeys.has(key) || value === undefined) continue;
+        setOwnProperty(extras, key, value);
+        hasExtras = true;
+    }
+
+    const hasDetails = Object.prototype.hasOwnProperty.call(source, "details")
+        && source.details !== undefined;
+
+    if (!hasExtras) {
+        return hasDetails ? source.details : undefined;
+    }
+    if (!hasDetails) {
+        return extras;
+    }
+    if (isPlainRecord(source.details)) {
+        const merged: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(source.details)) {
+            setOwnProperty(merged, key, value);
+        }
+        for (const [key, value] of Object.entries(extras)) {
+            if (!Object.prototype.hasOwnProperty.call(merged, key)) {
+                setOwnProperty(merged, key, value);
+            }
+        }
+        return merged;
+    }
+    const combined: Record<string, unknown> = { details: source.details };
+    for (const [key, value] of Object.entries(extras)) {
+        setOwnProperty(combined, key, value);
+    }
+    return combined;
+}
+
 /**
  * Formats a failed bridge call into a readable error string for MCP text content,
- * preserving stable error codes and structured details.
+ * preserving stable error codes, structured details, and any additional top-level
+ * failure envelope fields (such as `holder` or `busy`).
  */
 export function formatBridgeFailure(result: BridgeResult): string {
     const lines = [`Error: ${result.error ?? "Unknown bridge error"}`];
     if (result.code) {
         lines.push(`Code: ${result.code}`);
     }
-    if (result.details !== undefined) {
-        lines.push(`Details: ${JSON.stringify(result.details)}`);
+    const details = extractFailureDetails(result, FAILURE_RESULT_BASE_KEYS);
+    if (details !== undefined) {
+        lines.push(`Details: ${JSON.stringify(details)}`);
     }
     return lines.join("\n");
 }
@@ -153,4 +210,6 @@ export interface BridgeResult {
     code?: string;
     /** Structured host error context when provided by the handler. */
     details?: unknown;
+    /** Additional top-level fields from a host failure envelope (e.g. `holder`, `busy`). */
+    [key: string]: unknown;
 }

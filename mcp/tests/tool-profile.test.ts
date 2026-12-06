@@ -88,6 +88,14 @@ describe("filterToolsForProfile", () => {
         expect(Object.keys(trackRead!.actions)).toHaveLength(9);
         expect(trackRead!.actions).toHaveProperty("metadata.readRaw");
         expect(trackRead!.actions).toHaveProperty("metadata.identity");
+        const playlistSelect = filtered.find((t) => t.name === "fb2k_playlist_select");
+        expect(Object.keys(playlistSelect!.actions)).toEqual([
+            "playlist.setActive",
+            "playlist.setSelection",
+            "playlist.selectAll",
+            "playlist.deselectAll",
+            "playlist.setFocusedTrack",
+        ]);
         const libraryRead = filtered.find((t) => t.name === "fb2k_library_read");
         expect(libraryRead!.actions).toHaveProperty("library.countByField");
         const lyricsTool = filtered.find((t) => t.name === "fb2k_lyrics");
@@ -134,6 +142,24 @@ describe("filterToolsForProfile", () => {
         expect(trackRead.description).not.toContain("- metadata.readRaw");
         expect(trackRead.description).not.toContain("- metadata.identity");
 
+        const playlistSelect = filtered.find((t) => t.name === "fb2k_playlist_select")!;
+        expect(Object.keys(playlistSelect.actions)).toEqual([
+            "playlist.setActive",
+            "playlist.selectAll",
+            "playlist.setFocusedTrack",
+        ]);
+        const playlistSelectActionProp = playlistSelect.inputSchema.properties.action;
+        expect(
+            playlistSelectActionProp.type === "string" ? playlistSelectActionProp.enum : undefined
+        ).toEqual(Object.keys(playlistSelect.actions));
+        expect(playlistSelect.inputSchema.properties).not.toHaveProperty("indices");
+        expect(playlistSelect.inputSchema.properties).not.toHaveProperty("clearOthers");
+        expect(playlistSelect.description).toContain("- playlist.setActive");
+        expect(playlistSelect.description).toContain("- playlist.selectAll");
+        expect(playlistSelect.description).toContain("- playlist.setFocusedTrack");
+        expect(playlistSelect.description).not.toContain("- playlist.setSelection");
+        expect(playlistSelect.description).not.toContain("- playlist.deselectAll");
+
         // All buildToolInputSchema invariants still hold for every pruned tool and action.
         for (const t of filtered) {
             expect(() => buildToolInputSchema(t.inputSchema), t.name).not.toThrow();
@@ -153,6 +179,10 @@ describe("filterToolsForProfile", () => {
         expect(Object.keys(rawTrackRead.actions)).toHaveLength(9);
         expect(rawTrackRead.description).toContain("- metadata.readRaw");
         expect(rawTrackRead.description).toContain("- metadata.identity");
+        const rawPlaylistSelect = bridgeTools.find((t) => t.name === "fb2k_playlist_select")!;
+        expect(Object.keys(rawPlaylistSelect.actions)).toHaveLength(5);
+        expect(rawPlaylistSelect.description).toContain("- playlist.setSelection");
+        expect(rawPlaylistSelect.description).toContain("- playlist.deselectAll");
     });
 
     it("drops orphan parameters exclusive to pruned actions and omits tools with zero remaining actions", () => {
@@ -245,6 +275,18 @@ describe("tools/list and callTool across profiles", () => {
             expect(actionEnum).not.toContain("metadata.identity");
             expect(trackRead?.description).not.toContain("- metadata.readRaw");
             expect(trackRead?.description).not.toContain("- metadata.identity");
+
+            const playlistSelect = tools.find((t) => t.name === "fb2k_playlist_select");
+            const selectEnum = (playlistSelect?.inputSchema.properties?.action as { enum?: string[] })?.enum;
+            expect(selectEnum).toEqual([
+                "playlist.setActive",
+                "playlist.selectAll",
+                "playlist.setFocusedTrack",
+            ]);
+            expect(playlistSelect?.inputSchema.properties).not.toHaveProperty("indices");
+            expect(playlistSelect?.inputSchema.properties).not.toHaveProperty("clearOthers");
+            expect(playlistSelect?.description).not.toContain("- playlist.setSelection");
+            expect(playlistSelect?.description).not.toContain("- playlist.deselectAll");
             expect(warn).not.toHaveBeenCalled();
         } finally {
             await h.close();
@@ -309,6 +351,16 @@ describe("tools/list and callTool across profiles", () => {
             expect(actionEnum).toHaveLength(9);
             expect(actionEnum).toContain("metadata.readRaw");
             expect(actionEnum).toContain("metadata.identity");
+
+            const playlistSelect = tools.find((t) => t.name === "fb2k_playlist_select");
+            const selectEnum = (playlistSelect?.inputSchema.properties?.action as { enum?: string[] })?.enum;
+            expect(selectEnum).toEqual([
+                "playlist.setActive",
+                "playlist.setSelection",
+                "playlist.selectAll",
+                "playlist.deselectAll",
+                "playlist.setFocusedTrack",
+            ]);
         } finally {
             await h.close();
         }
@@ -337,14 +389,32 @@ describe("tools/list and callTool across profiles", () => {
                 expect(result.isError, api).toBe(true);
                 expect(text(result), api).toMatch(/invalid|expected|action|no action/i);
             }
+            for (const [api, args] of [
+                ["playlist.setSelection", { action: "playlist.setSelection", indices: [0] }],
+                ["playlist.deselectAll", { action: "playlist.deselectAll" }],
+            ] as const) {
+                const result = await h.client.callTool({
+                    name: "fb2k_playlist_select",
+                    arguments: args,
+                });
+                expect(result.isError, api).toBe(true);
+                expect(text(result), api).toMatch(/invalid|expected|action|no action/i);
+            }
             expect(h.bridge.call).not.toHaveBeenCalled();
 
             // Direct invocation of createActionToolHandler on the pruned tool also fails closed.
-            const prunedTrackRead = filterToolsForProfile(bridgeTools, "user")
-                .find((t) => t.name === "fb2k_track_read")!;
+            const prunedTools = filterToolsForProfile(bridgeTools, "user");
+            const prunedTrackRead = prunedTools.find((t) => t.name === "fb2k_track_read")!;
             const handler = createActionToolHandler(h.bridge, prunedTrackRead);
             for (const api of ["metadata.readRaw", "metadata.identity"]) {
                 const direct = await handler({ action: api, path: "D:\\Music\\track.flac" });
+                expect(direct.isError, api).toBe(true);
+                expect((direct.content[0] as { text?: string }).text, api).toContain(`has no action "${api}"`);
+            }
+            const prunedPlaylistSelect = prunedTools.find((t) => t.name === "fb2k_playlist_select")!;
+            const selectHandler = createActionToolHandler(h.bridge, prunedPlaylistSelect);
+            for (const api of ["playlist.setSelection", "playlist.deselectAll"]) {
+                const direct = await selectHandler({ action: api });
                 expect(direct.isError, api).toBe(true);
                 expect((direct.content[0] as { text?: string }).text, api).toContain(`has no action "${api}"`);
             }

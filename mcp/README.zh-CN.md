@@ -83,7 +83,7 @@ npm start
 | `FB2K_CDP_PORT` | `9222` | WebView2 CDP 调试端口 |
 | `FB2K_CDP_HOST` | `localhost` | WebView2 CDP 主机地址 |
 | `FB2K_CDP_TARGET_URL` | — | 同一端口上有多个 WebView2 页面时，要连接的页面 URL 的一部分 |
-| `FB2K_TOOL_PROFILE` | `user` | 工具档位：`user`（默认，不注册页面工具并裁剪开发态 action `metadata.readRaw`/`metadata.identity`）或 `dev`（完整暴露全部桥接 action 与页面工具）；非法值记告警并回落 `user` |
+| `FB2K_TOOL_PROFILE` | `user` | 工具档位：`user`（默认，不注册页面工具并裁剪开发态 action `metadata.readRaw`/`metadata.identity`/`playlist.setSelection`/`playlist.deselectAll`）或 `dev`（完整暴露全部桥接 action 与页面工具）；非法值记告警并回落 `user` |
 | `FB2K_READ_ONLY` | 关 | 设为 `1` 或 `true` 时只注册只读工具（与 `FB2K_TOOL_PROFILE` 正交） |
 | `FB2K_ENABLE_EVAL` | 关 | 在 `dev` 档下设为 `1` 或 `true` 时注册 `fb2k_page_evaluate`（`user` 档下记告警并忽略） |
 | `FB2K_MAX_RESPONSE_CHARS` | `100000` | 文本结果的最大字符数；超出部分被截断并附说明 |

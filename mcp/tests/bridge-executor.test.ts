@@ -114,6 +114,78 @@ describe("BridgeExecutor", () => {
             });
         });
 
+        it("handler success:false 保留顶层 holder 字段（WRITE_LOCKED）", async () => {
+            const holder = {
+                key: "path:d:\\music\\track.flac",
+                path: "D:\\Music\\track.flac",
+                requestId: 42,
+                since: 1700000001000,
+            };
+            vi.mocked(cdp.invoke).mockResolvedValue({
+                success: false,
+                error: "Metadata file is locked for writing",
+                code: "WRITE_LOCKED",
+                holder,
+            });
+
+            const result = await bridge.call("metadata.write", { path: "D:\\Music\\track.flac" });
+
+            expect(result).toEqual({
+                success: false,
+                error: "Metadata file is locked for writing",
+                code: "WRITE_LOCKED",
+                details: { holder },
+            });
+            expect(formatBridgeFailure(result)).toBe(
+                "Error: Metadata file is locked for writing\n" +
+                "Code: WRITE_LOCKED\n" +
+                `Details: ${JSON.stringify({ holder })}`
+            );
+        });
+
+        it("handler success:false 保留顶层 busy 与 requestId 字段（batch WRITE_LOCKED）", async () => {
+            const busy = [{ path: "D:\\Music\\b.flac", holder: { requestId: 52 } }];
+            vi.mocked(cdp.invoke).mockResolvedValue({
+                success: false,
+                error: "One or more metadata files are locked for writing",
+                code: "WRITE_LOCKED",
+                requestId: 53,
+                busy,
+            });
+
+            const result = await bridge.call("metadata.writeBatch", { items: [] });
+
+            expect(result).toEqual({
+                success: false,
+                error: "One or more metadata files are locked for writing",
+                code: "WRITE_LOCKED",
+                details: { requestId: 53, busy },
+            });
+        });
+
+        it("handler success:false 同时包含 details 与顶层附加字段时不丢失 details", async () => {
+            vi.mocked(cdp.invoke).mockResolvedValue({
+                success: false,
+                error: "Target file is an online-only cloud placeholder",
+                code: "CLOUD_HYDRATION_REQUIRED",
+                details: { stage: "preflight", paths: ["D:\\Cloud\\a.flac"] },
+                requestId: 7,
+            });
+
+            const result = await bridge.call("metadata.write", { path: "D:\\Cloud\\a.flac" });
+
+            expect(result).toEqual({
+                success: false,
+                error: "Target file is an online-only cloud placeholder",
+                code: "CLOUD_HYDRATION_REQUIRED",
+                details: {
+                    stage: "preflight",
+                    paths: ["D:\\Cloud\\a.flac"],
+                    requestId: 7,
+                },
+            });
+        });
+
         it("handler success:false 缺少 error 时 fail-closed", async () => {
             vi.mocked(cdp.invoke).mockResolvedValue({
                 success: false,
@@ -279,6 +351,47 @@ describe("formatBridgeFailure", () => {
             "Error: Invalid playlist index\n" +
             "Code: INVALID_INDEX\n" +
             'Details: {"playlist":999}'
+        );
+    });
+
+    it("保留 CLOUD_HYDRATION_REQUIRED 等既有 details 输出", () => {
+        expect(formatBridgeFailure({
+            success: false,
+            error: "Target file is an online-only cloud placeholder",
+            code: "CLOUD_HYDRATION_REQUIRED",
+            details: { stage: "preflight", placeholderCount: 1 },
+        })).toBe(
+            "Error: Target file is an online-only cloud placeholder\n" +
+            "Code: CLOUD_HYDRATION_REQUIRED\n" +
+            'Details: {"stage":"preflight","placeholderCount":1}'
+        );
+    });
+
+    it("渲染顶层 holder 等附加字段（WRITE_LOCKED）", () => {
+        const holder = { requestId: 41, path: "D:\\Music\\song.flac", since: 1700000001000 };
+        expect(formatBridgeFailure({
+            success: false,
+            error: "Metadata file is locked for writing",
+            code: "WRITE_LOCKED",
+            holder,
+        })).toBe(
+            "Error: Metadata file is locked for writing\n" +
+            "Code: WRITE_LOCKED\n" +
+            `Details: ${JSON.stringify({ holder })}`
+        );
+    });
+
+    it("同时存在非对象 details 与顶层附加字段时两者都保留", () => {
+        expect(formatBridgeFailure({
+            success: false,
+            error: "Locked",
+            code: "WRITE_LOCKED",
+            details: "legacy-string-detail",
+            holder: { requestId: 9 },
+        })).toBe(
+            "Error: Locked\n" +
+            "Code: WRITE_LOCKED\n" +
+            'Details: {"details":"legacy-string-detail","holder":{"requestId":9}}'
         );
     });
 

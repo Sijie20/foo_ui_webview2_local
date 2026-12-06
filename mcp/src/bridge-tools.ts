@@ -32,6 +32,8 @@ export type ToolProfile = "user" | "dev";
 export const DEV_ONLY_ACTIONS: ReadonlySet<string> = new Set([
     "metadata.readRaw",
     "metadata.identity",
+    "playlist.setSelection",
+    "playlist.deselectAll",
 ]);
 
 /**
