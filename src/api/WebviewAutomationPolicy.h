@@ -112,10 +112,23 @@ inline nlohmann::json BuildAuditRecord(bool oldEnabled, bool newEnabled,
     };
 }
 
+struct OwnerWindowState {
+    bool valid = false;
+    bool visible = false;
+    bool minimized = false;
+};
+
+// Interactive owner gate for modal confirmation dialogs:
+// the owner HWND must exist, be visible, and not be minimized.
+inline bool IsOwnerWindowInteractive(const OwnerWindowState& state) {
+    return state.valid && state.visible && !state.minimized;
+}
+
 struct AutomationDeps {
     std::function<bool()> readConfigEnabled;
     std::function<bool()> readActiveThisProcess;
     std::function<void(bool)> writeConfigEnabled;
+    std::function<bool()> isOwnerInteractive;
     std::function<bool(const std::string& templateLabel)> confirmEnable;
     std::function<void(const std::string& consoleLine)> logConsole;
     std::function<void(const std::string& auditJson)> saveAuditRecord;
@@ -159,9 +172,15 @@ inline api::Result<api::webview::SetAutomationEnabledResult> HandleSetAutomation
 
     const std::string templateLabel = ResolveTemplateLabel(callerInfo);
 
-    // Gate 3: false -> true MUST obtain explicit native confirmation;
-    // true -> false proceeds directly without confirmation.
+    // Gate 3: false -> true MUST run inside a visible, non-minimized owner window and
+    // obtain explicit native confirmation; true -> false proceeds directly without confirmation.
     if (!oldEnabled && desiredEnabled) {
+        const bool interactive = deps.isOwnerInteractive && deps.isOwnerInteractive();
+        if (!interactive) {
+            return api::Fail(
+                "Enabling automation must be performed inside a visible, non-minimized foobar2000 main window",
+                ApiErrorCode::PERMISSION_DENIED);
+        }
         const bool confirmed = deps.confirmEnable && deps.confirmEnable(templateLabel);
         if (!confirmed) {
             return api::Fail("User canceled enabling automation", ApiErrorCode::USER_CANCELED);

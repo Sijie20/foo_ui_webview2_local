@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.2.7 (2026-12-07, local)
+
+### New features
+
+- **Gated automation bridge toggle ([`webview.getAutomationStatus`](./api/webview.md#webview-getautomationstatus) / [`webview.setAutomationEnabled`](./api/webview.md#webview-setautomationenabled))**: exposes the CDP remote debugging toggle only to local templates running in the main window or a host-managed DUI/CUI panel (CDP stays bound to `127.0.0.1`). Enabling (`false` → `true`) requires a visible, non-minimized owner window and explicit native confirmation, and every persisted change writes a console and config-store audit record; disabling (`true` → `false`) proceeds without confirmation.
+- **Zero-hydration library field aggregation ([`library.countByField`](./api/library.md#library-countbyfield))**: aggregates tag value counts directly from foobar2000's cached metadb index without hydrating cloud placeholder files.
+- **MCP lyrics tool ([`fb2k_lyrics`](./mcp/tools.md))**: exposes `lyrics.get`, `lyrics.exists`, and `lyrics.save` to MCP clients, sharing the host write-lock registry and zero-hydration cloud gate with `metadata.write*`.
+
+### Changes
+
+- **Cloud write preflight and `dryRun` on [`metadata.write*`](./api/metadata.md)**: `metadata.write` and `metadata.writeBatch` add `dryRun` preflight support and a `CLOUD_HYDRATION_REQUIRED` gate so cloud-only placeholders are not implicitly downloaded unless explicitly allowed.
+- **Media-library path scope gate on [`lyrics.*`](./api/lyrics.md)**: adds `allowOutsideMediaLibrary` so callers can restrict lyrics reads and writes to paths inside the trusted media library scope.
+
+### Fixed
+
+- **JSON-safe structured truncation for MCP search/tool results**: truncating oversized MCP tool results now preserves valid JSON instead of slicing mid-payload into malformed JSON.
+- **No modal confirmation dialog on hidden or minimized windows**: `webview.setAutomationEnabled` (`false` → `true`) now checks owner window visibility and minimized state before prompting, returning `PERMISSION_DENIED` instead of blocking the main thread in background-window scenarios.
+
 ## v2.2.6 (2026-12-05, local)
 
 ### Fixed
