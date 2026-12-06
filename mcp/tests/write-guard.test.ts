@@ -207,7 +207,7 @@ describe("guarded metadata write sequence", () => {
             cueIndex: -1,
         });
 
-        expect(result.isError).not.toBe(true);
+        expect(result.isError).toBe(false);
         const parsed = JSON.parse(resultText(result));
         expect(parsed).toEqual({
             path: "D:\\Music\\track.flac",
@@ -236,36 +236,76 @@ describe("guarded metadata write sequence", () => {
         ]);
     });
 
-    it("branch 3 (rejected / cancelled): returns terminal synthesized receipt immediately without re-dispatch", async () => {
-        for (const terminal of [
-            { phase: "rejected", code: 2, status: "error" },
-            { phase: "cancelled", code: 1, status: "aborted" },
-        ]) {
+    it("branch 3a (rejected): returns fail-visible isError: true with terminal receipt and no re-dispatch", async () => {
+        for (const method of ["metadata.write", "metadata.writeBatch"] as const) {
             const clock = createFakeClock();
-            const call = vi.fn(async (method: string): Promise<BridgeResult> => {
-                if (method === "metadata.writeLocks") return { success: true, data: { locks: [] } };
-                if (method === "metadata.write") {
+            const call = vi.fn(async (calledMethod: string): Promise<BridgeResult> => {
+                if (calledMethod === "metadata.writeLocks") return { success: true, data: { locks: [] } };
+                if (calledMethod === "metadata.write") {
                     return { success: true, data: { path: "D:\\Music\\ro.flac", dispatched: true, requestId: 202 } };
                 }
-                if (method === "metadata.writeStatus") {
-                    return { success: true, data: { requestId: 202, ...terminal } };
+                if (calledMethod === "metadata.writeBatch") {
+                    return { success: true, data: { successCount: 1, failCount: 0, errors: [], requestId: 202 } };
                 }
-                throw new Error(`unexpected method ${method}`);
+                if (calledMethod === "metadata.writeStatus") {
+                    return { success: true, data: { requestId: 202, phase: "rejected", code: 2, status: "error" } };
+                }
+                throw new Error(`unexpected method ${calledMethod}`);
             });
 
-            const handler = createGuardedWriteHandler({ call }, "metadata.write", {
+            const handler = createGuardedWriteHandler({ call }, method, {
                 now: clock.now,
                 sleep: clock.sleep,
             });
-            const result = await handler({ path: "D:\\Music\\ro.flac", tags: { TITLE: "X" }, cueIndex: -1 });
+            const params = method === "metadata.write"
+                ? { path: "D:\\Music\\ro.flac", tags: { TITLE: "X" }, cueIndex: -1 }
+                : { items: [{ path: "D:\\Music\\ro.flac", tags: { TITLE: "X" }, cueIndex: -1 }] };
+            const result = await handler(params);
 
-            expect(result.isError, terminal.phase).not.toBe(true);
+            expect(result.isError, method).toBe(true);
             const parsed = JSON.parse(resultText(result));
-            expect(parsed.requestId).toBe(202);
-            expect(parsed.writeStatus).toEqual({ requestId: 202, ...terminal });
-            expect(clock.sleeps).toEqual([]);
-            expect(call.mock.calls.filter(([m]) => m === "metadata.write")).toHaveLength(1);
+            expect(parsed.requestId, method).toBe(202);
+            expect(parsed.writeStatus, method).toEqual({
+                requestId: 202,
+                phase: "rejected",
+                code: 2,
+                status: "error",
+            });
+            expect(clock.sleeps, method).toEqual([]);
+            expect(call.mock.calls.filter(([m]) => m === method), method).toHaveLength(1);
         }
+    });
+
+    it("branch 3b (cancelled): returns isError: false while preserving writeStatus.phase cancelled", async () => {
+        const clock = createFakeClock();
+        const call = vi.fn(async (method: string): Promise<BridgeResult> => {
+            if (method === "metadata.writeLocks") return { success: true, data: { locks: [] } };
+            if (method === "metadata.write") {
+                return { success: true, data: { path: "D:\\Music\\ro.flac", dispatched: true, requestId: 203 } };
+            }
+            if (method === "metadata.writeStatus") {
+                return { success: true, data: { requestId: 203, phase: "cancelled", code: 1, status: "aborted" } };
+            }
+            throw new Error(`unexpected method ${method}`);
+        });
+
+        const handler = createGuardedWriteHandler({ call }, "metadata.write", {
+            now: clock.now,
+            sleep: clock.sleep,
+        });
+        const result = await handler({ path: "D:\\Music\\ro.flac", tags: { TITLE: "X" }, cueIndex: -1 });
+
+        expect(result.isError).toBe(false);
+        const parsed = JSON.parse(resultText(result));
+        expect(parsed.requestId).toBe(203);
+        expect(parsed.writeStatus).toEqual({
+            requestId: 203,
+            phase: "cancelled",
+            code: 1,
+            status: "aborted",
+        });
+        expect(clock.sleeps).toEqual([]);
+        expect(call.mock.calls.filter(([m]) => m === "metadata.write")).toHaveLength(1);
     });
 
     it("branch 4 (polling timeout): stops at 8000ms budget, returns pending with requestId, and never re-dispatches", async () => {
@@ -295,7 +335,7 @@ describe("guarded metadata write sequence", () => {
             ],
         });
 
-        expect(result.isError).not.toBe(true);
+        expect(result.isError).toBe(false);
         const parsed = JSON.parse(resultText(result));
         expect(parsed.requestId).toBe(303);
         expect(parsed.writeStatus).toEqual({
@@ -342,7 +382,7 @@ describe("guarded metadata write sequence", () => {
                         tags: { TITLE: "Hello" },
                     },
                 });
-                expect(res.isError, profile).not.toBe(true);
+                expect(res.isError, profile).toBe(false);
                 expect(resultText(res), profile).toContain("[Truncated:");
                 expect(h.call.mock.calls.map(([m]) => m), profile).toEqual([
                     "metadata.writeLocks",
@@ -382,5 +422,43 @@ describe("guarded metadata write sequence", () => {
         expect(failRes.isError).toBe(true);
         expect(resultText(failRes)).toContain("Error: CDP disconnected");
         expect(failedLocksCall).toHaveBeenCalledTimes(1);
+    });
+
+    it("propagates fail-visible isError over MCP transport for rejected writes in user and dev profiles", async () => {
+        for (const profile of ["user", "dev"] as const) {
+            const clock = createFakeClock();
+            const h = await createTrackWriteHarness(
+                async (method) => {
+                    if (method === "metadata.writeLocks") return { success: true, data: { locks: [] } };
+                    if (method === "metadata.write") {
+                        return { success: true, data: { path: "D:\\Music\\ro.flac", dispatched: true, requestId: 91 } };
+                    }
+                    if (method === "metadata.writeStatus") {
+                        return { success: true, data: { requestId: 91, phase: "rejected", code: 2, status: "error" } };
+                    }
+                    return { success: true, data: { ok: true } };
+                },
+                {
+                    profile,
+                    writeGuard: { now: clock.now, sleep: clock.sleep },
+                }
+            );
+            try {
+                const res = await h.client.callTool({
+                    name: "fb2k_track_write",
+                    arguments: {
+                        action: "metadata.write",
+                        path: "D:\\Music\\ro.flac",
+                        tags: { TITLE: "Blocked" },
+                    },
+                });
+                expect(res.isError, profile).toBe(true);
+                const parsed = JSON.parse(resultText(res));
+                expect(parsed.requestId, profile).toBe(91);
+                expect(parsed.writeStatus.phase, profile).toBe("rejected");
+            } finally {
+                await h.close();
+            }
+        }
     });
 });

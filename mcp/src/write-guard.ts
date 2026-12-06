@@ -132,7 +132,9 @@ export function findLockConflicts(
  * 2. Dispatch the write and extract `requestId`.
  * 3. Poll `metadata.writeStatus` every 200ms up to an 8000ms budget.
  * 4. Return a synthesized receipt on terminal phase (`applied` / `rejected` / `cancelled`)
- *    or a `pending` receipt carrying `requestId` when the budget expires (never re-dispatching).
+ *    or a `pending` receipt carrying `requestId` when the budget expires (never re-dispatching),
+ *    setting `isError: true` for `rejected` and `isError: false` for `applied`, `cancelled`,
+ *    and budget-exceeded `pending`.
  */
 export function createGuardedWriteHandler(
     bridge: Pick<BridgeExecutor, "call">,
@@ -218,20 +220,28 @@ export function createGuardedWriteHandler(
             lastStatus = { ...statusData, requestId, phase };
 
             if (phase !== "pending") {
-                return jsonResult({
-                    ...receipt,
-                    requestId,
-                    writeStatus: lastStatus,
-                }, maxResponseChars);
+                return synthesizedWriteResult(
+                    {
+                        ...receipt,
+                        requestId,
+                        writeStatus: lastStatus,
+                    },
+                    phase === "rejected",
+                    maxResponseChars
+                );
             }
 
             const remaining = deadline - now();
             if (remaining <= 0) {
-                return jsonResult({
-                    ...receipt,
-                    requestId,
-                    writeStatus: lastStatus,
-                }, maxResponseChars);
+                return synthesizedWriteResult(
+                    {
+                        ...receipt,
+                        requestId,
+                        writeStatus: lastStatus,
+                    },
+                    false,
+                    maxResponseChars
+                );
             }
 
             await sleep(Math.min(pollIntervalMs, remaining));
@@ -265,6 +275,17 @@ function isUndispatchedNoOp(method: GuardedWriteMethod, receipt: Record<string, 
         return false;
     }
     return receipt.successCount === 0;
+}
+
+function synthesizedWriteResult(
+    payload: Record<string, unknown>,
+    isError: boolean,
+    maxResponseChars?: number
+): CallToolResult {
+    return {
+        ...jsonResult(payload, maxResponseChars),
+        isError,
+    };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
