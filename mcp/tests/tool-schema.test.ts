@@ -482,7 +482,16 @@ describe("production MCP tool schemas", () => {
         }
         const library = buildToolInputSchema(bridgeTool("fb2k_library_read").inputSchema);
         expect(library.safeParse({ action: "library.getArtists", limit: 800 }).success).toBe(true);
+        expect(library.safeParse({ action: "library.countByField", field: "mood", limit: 0 }).success).toBe(true);
         expect(actionSchema("library.search").safeParse({ query: "x", limit: 800 }).success).toBe(false);
+        expect(actionSchema("library.countByField").parse({ field: "mood" })).toEqual({
+            field: "mood",
+            separator: "",
+            limit: 200,
+        });
+        expect(actionSchema("library.countByField").safeParse({ field: "" }).success).toBe(false);
+        expect(actionSchema("library.countByField").safeParse({ field: "mood", limit: -1 }).success).toBe(false);
+        expect(actionSchema("library.countByField").safeParse({ field: "mood", limit: 1001 }).success).toBe(false);
         // queue.setContents and queue.insertNext take differently shaped items.
         const queue = buildToolInputSchema(bridgeTool("fb2k_queue_edit").inputSchema);
         expect(queue.safeParse({ action: "queue.setContents", items: [{ queueIndex: 0 }] }).success).toBe(true);
@@ -879,6 +888,42 @@ describe("registerBridgeTools integration", () => {
             expect(result.isError).not.toBe(true);
             expect(body.startsWith('{"rows":"xxxx')).toBe(true);
             expect(body).toMatch(/\n\[Truncated: the result has 111 characters and this server returns at most 40\./);
+        } finally {
+            await h.close();
+        }
+    });
+
+    it("dispatches library.countByField on fb2k_library_read with defaults and rejects missing field", async () => {
+        const aggPayload = {
+            field: "mood",
+            total: 10,
+            counted: 6,
+            missing: 3,
+            unknown: 1,
+            values: [{ value: "Chill", trackCount: 4 }],
+            truncated: false,
+            hydration: "none",
+        };
+        const h = await createHarness({ profile: "user" }, aggPayload);
+        try {
+            const ok = await h.client.callTool({
+                name: "fb2k_library_read",
+                arguments: { action: "library.countByField", field: "mood" },
+            });
+            expect(ok.isError).not.toBe(true);
+            expect(h.call).toHaveBeenCalledWith("library.countByField", {
+                field: "mood",
+                separator: "",
+                limit: 200,
+            });
+            expect(JSON.parse(text(ok))).toEqual(aggPayload);
+
+            const missingField = await h.client.callTool({
+                name: "fb2k_library_read",
+                arguments: { action: "library.countByField" },
+            });
+            expect(missingField.isError).toBe(true);
+            expect(h.call).toHaveBeenCalledTimes(1);
         } finally {
             await h.close();
         }

@@ -3,7 +3,7 @@
 The methods a page calls with `fb2k.invoke('namespace.method', params)`, by namespace. Events are listed in [Events API](./events.md). The SDK wraps these methods as `fb.*`; see [SDK namespaces](../sdk/namespaces.md).
 
 <!-- api-schema:begin index:namespaces -->
-476 methods in 43 namespaces.
+477 methods in 43 namespaces.
 
 | Namespace | Methods | Documented on |
 | --- | ---: | --- |
@@ -24,7 +24,7 @@ The methods a page calls with `fb2k.invoke('namespace.method', params)`, by name
 | `jitQueue` | 8 | [JIT Queue API](./jit-queue.md) |
 | `jitSession` | 17 | [JIT Session API](./jit-session.md) |
 | `keyboard` | 5 | [Keyboard API](./keyboard.md) |
-| `library` | 27 | [Library API](./library.md) |
+| `library` | 28 | [Library API](./library.md) |
 | `log` | 3 | [Log API](./log.md) |
 | `lyrics` | 3 | [Lyrics API](./lyrics.md) |
 | `media` | 2 | [Media API](./media.md) |

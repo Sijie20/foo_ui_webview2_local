@@ -11,7 +11,7 @@ Grouping by what the methods do keeps each tool's [annotations](https://modelcon
 Set `FB2K_READ_ONLY` to `1` or `true` to register only the read-only tools.
 
 <!-- mcp-tools:begin -->
-**10 bridge tools** covering 96 host methods, grouped by namespace and by what they change; the page tools follow below. Each tool takes an `action`, the host method to call, and that method's parameters beside it. A parameter marked `?` is optional; types, ranges and defaults are in each tool's input schema.
+**10 bridge tools** covering 97 host methods, grouped by namespace and by what they change; the page tools follow below. Each tool takes an `action`, the host method to call, and that method's parameters beside it. A parameter marked `?` is optional; types, ranges and defaults are in each tool's input schema.
 
 ### `fb2k_playback_read`
 
@@ -139,15 +139,16 @@ Change which playlist is active and which of its rows are selected or focused. T
 
 ### `fb2k_library_read`
 
-read-only · 4 actions
+read-only · 5 actions
 
-Read the media library: search it with foobar2000 query syntax (e.g. `artist IS Beatles`), list its albums or artists, and get its statistics. Results come in pages; ask for fewer `fields` to keep them short. Changes nothing.
+Read the media library: search it with foobar2000 query syntax (e.g. `artist IS Beatles`), list its albums or artists, group and count tracks by any metadata tag from metadb cache (zero hydration), and get its statistics. Results come in pages; ask for fewer `fields` to keep them short. Changes nothing.
 
 | Action | Params | Description |
 |--------|--------|-------------|
 | [`library.search`](../api/library.md#library-search) | `query`, `offset?`, `limit?`, `fields?` | One page of the tracks matching a foobar2000 query, in library order: a `SORT BY` clause is accepted but not applied. |
 | [`library.getAlbums`](../api/library.md#library-getalbums) | `sort?`, `query?`, `offset?`, `limit?`, `includeTracks?`, `useCache?` | Albums of the whole library, grouped by album name plus album artist; tracks without an `album` tag are skipped. |
 | [`library.getArtists`](../api/library.md#library-getartists) | `sort?`, `limit?`, `includeAlbums?` | Every credited artist with participation counts: each value of a multi-value `artist` gets its own row. |
+| [`library.countByField`](../api/library.md#library-countbyfield) | `field`, `separator?`, `limit?` | Group and count library tracks by any metadata tag, reading strictly from foobar2000's in-memory metadb cache (`metadb_handle::get_info_ref(info)`) with zero file reads and zero cloud hydration. |
 | [`library.getStats`](../api/library.md#library-getstats) | — | Aggregate counts over the whole library. |
 
 ### `fb2k_queue_edit`

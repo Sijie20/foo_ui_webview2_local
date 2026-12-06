@@ -3,7 +3,7 @@
 页面经 `fb2k.invoke('namespace.method', params)` 调用的全部方法，按命名空间列出。事件见[事件 API](./events.md)。SDK 把这些方法封装为 `fb.*`，见 [SDK 命名空间](../sdk/namespaces.md)。
 
 <!-- api-schema:begin index:namespaces -->
-共 476 个方法，分属 43 个命名空间。
+共 477 个方法，分属 43 个命名空间。
 
 | 命名空间 | 方法数 | 所在页面 |
 | --- | ---: | --- |
@@ -24,7 +24,7 @@
 | `jitQueue` | 8 | [JIT Queue 即时队列 API](./jit-queue.md) |
 | `jitSession` | 17 | [JIT Session 会话 API](./jit-session.md) |
 | `keyboard` | 5 | [Keyboard 键盘 API](./keyboard.md) |
-| `library` | 27 | [Library API](./library.md) |
+| `library` | 28 | [Library API](./library.md) |
 | `log` | 3 | [Log 日志文件 API](./log.md) |
 | `lyrics` | 3 | [Lyrics 歌词 API](./lyrics.md) |
 | `media` | 2 | [Media 媒体 API](./media.md) |

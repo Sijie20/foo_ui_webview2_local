@@ -8,7 +8,7 @@ using json = nlohmann::json;
 // Library API Registration
 // ============================================
 //
-// Registered APIs (25):
+// Registered APIs (28):
 //   library.isEnabled
 //   library.getStats
 //   library.invalidateCache
@@ -24,7 +24,10 @@ using json = nlohmann::json;
 //   library.addToPlaylist
 //   library.getArtistAlbums
 //   library.getFieldValues
+//   library.countByField
 //   library.query
+//   library.getChanges
+//   library.getTracks
 //   library.getRoots
 //   library.browseTree
 //   library.browseDirectory

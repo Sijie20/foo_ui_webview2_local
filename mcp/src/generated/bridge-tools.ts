@@ -1603,7 +1603,7 @@ export const bridgeTools: readonly ToolDefinition[] = [
     },
     {
         "name": "fb2k_library_read",
-        "description": "Read the media library: search it with foobar2000 query syntax (e.g. `artist IS Beatles`), list its albums or artists, and get its statistics. Results come in pages; ask for fewer `fields` to keep them short. Changes nothing.\n\nPass one of these as `action`, with the parameters it lists; `?` marks an optional one.\n- library.search(query, offset?, limit?, fields?): Search tracks in the media library (supports foobar2000 query syntax, e.g. artist IS Beatles)\n- library.getAlbums(sort?, query?, offset?, limit?, includeTracks?, useCache?): Get the list of all albums in the media library\n- library.getArtists(sort?, limit?, includeAlbums?): Get the list of all artists in the media library\n- library.getStats: Get media library statistics (total track count, etc.)",
+        "description": "Read the media library: search it with foobar2000 query syntax (e.g. `artist IS Beatles`), list its albums or artists, group and count tracks by any metadata tag from metadb cache (zero hydration), and get its statistics. Results come in pages; ask for fewer `fields` to keep them short. Changes nothing.\n\nPass one of these as `action`, with the parameters it lists; `?` marks an optional one.\n- library.search(query, offset?, limit?, fields?): Search tracks in the media library (supports foobar2000 query syntax, e.g. artist IS Beatles)\n- library.getAlbums(sort?, query?, offset?, limit?, includeTracks?, useCache?): Get the list of all albums in the media library\n- library.getArtists(sort?, limit?, includeAlbums?): Get the list of all artists in the media library\n- library.countByField(field, separator?, limit?): Group and count library tracks by any metadata tag using metadb cache only (zero hydration), separating missing vs unknown\n- library.getStats: Get media library statistics (total track count, etc.)",
         "annotations": {
             "readOnlyHint": true,
             "openWorldHint": false
@@ -1618,6 +1618,7 @@ export const bridgeTools: readonly ToolDefinition[] = [
                         "library.search",
                         "library.getAlbums",
                         "library.getArtists",
+                        "library.countByField",
                         "library.getStats"
                     ]
                 },
@@ -1632,7 +1633,7 @@ export const bridgeTools: readonly ToolDefinition[] = [
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Most results to return: up to 500 for `library.search` and `library.getAlbums`, 1000 for `library.getArtists`.",
+                    "description": "Most results to return: up to 500 for `library.search` and `library.getAlbums`, 1000 for `library.getArtists` and `library.countByField`.",
                     "minimum": 0,
                     "maximum": 1000
                 },
@@ -1659,6 +1660,15 @@ export const bridgeTools: readonly ToolDefinition[] = [
                 "includeAlbums": {
                     "type": "boolean",
                     "description": "Add each artist's albums as `albums`."
+                },
+                "field": {
+                    "type": "string",
+                    "description": "Tag name to group by, such as `genre`, `mood`, `date` or `artist`.",
+                    "minLength": 1
+                },
+                "separator": {
+                    "type": "string",
+                    "description": "Splits each tag value at this string, trimming spaces and tabs around each token, then deduplicates per track; empty takes each tag value whole."
                 }
             },
             "required": [
@@ -1750,6 +1760,30 @@ export const bridgeTools: readonly ToolDefinition[] = [
                             "default": false
                         }
                     }
+                }
+            },
+            "library.countByField": {
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "field": {
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "separator": {
+                            "type": "string",
+                            "default": ""
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000,
+                            "default": 200
+                        }
+                    },
+                    "required": [
+                        "field"
+                    ]
                 }
             },
             "library.getStats": {

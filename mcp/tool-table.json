@@ -321,12 +321,12 @@
       }
     },
     "fb2k_library_read": {
-      "description": "Read the media library: search it with foobar2000 query syntax (e.g. `artist IS Beatles`), list its albums or artists, and get its statistics. Results come in pages; ask for fewer `fields` to keep them short. Changes nothing.",
-      "zh": "读取媒体库：用 foobar2000 查询语法搜索（如 `artist IS Beatles`），列出专辑或艺术家，以及取统计数据。结果分页返回；少要几个 `fields` 可以让结果更短。不改动任何东西。",
+      "description": "Read the media library: search it with foobar2000 query syntax (e.g. `artist IS Beatles`), list its albums or artists, group and count tracks by any metadata tag from metadb cache (zero hydration), and get its statistics. Results come in pages; ask for fewer `fields` to keep them short. Changes nothing.",
+      "zh": "读取媒体库：用 foobar2000 查询语法搜索（如 `artist IS Beatles`），列出专辑或艺术家，仅走 metadb 缓存按任意标签分组计数（零水合），以及取统计数据。结果分页返回；少要几个 `fields` 可以让结果更短。不改动任何东西。",
       "params": {
         "query": "`library.search`: a foobar2000 query expression. `library.getAlbums`: keep only albums whose name or artist contains this text.",
         "offset": "Results to skip.",
-        "limit": "Most results to return: up to 500 for `library.search` and `library.getAlbums`, 1000 for `library.getArtists`.",
+        "limit": "Most results to return: up to 500 for `library.search` and `library.getAlbums`, 1000 for `library.getArtists` and `library.countByField`.",
         "sort": "`library.getAlbums`: `name`, `artist`, `year` or `trackCount`. `library.getArtists`: `name`, `trackCount` or `albumCount` (both largest first)."
       },
       "actions": {
@@ -368,6 +368,15 @@
             }
           },
           "why": "`limit` is capped so one call cannot flood the client's context. The cap is the declared default of 1000, the lowest the table allows while `limit` stays optional; an artist row is a name and three numbers unless `includeAlbums` adds the album list."
+        },
+        "library.countByField": {
+          "description": "Group and count library tracks by any metadata tag using metadb cache only (zero hydration), separating missing vs unknown",
+          "bounds": {
+            "limit": {
+              "maximum": 1000
+            }
+          },
+          "why": "`limit` is capped at 1000 so one call cannot flood the client's context; `0` stays allowed so a caller can inspect `total`/`counted`/`missing`/`unknown` without returning value rows."
         },
         "library.getStats": {
           "description": "Get media library statistics (total track count, etc.)"

@@ -563,6 +563,7 @@
     <ClInclude Include="src\api\ConfigApi.h" />
     <ClInclude Include="src\api\PlaylistApi.h" />
     <ClInclude Include="src\api\LibraryApi.h" />
+    <ClInclude Include="src\api\LibraryFieldAgg.h" />
     <ClInclude Include="src\api\WindowApi.h" />
     <ClInclude Include="src\api\WindowCallerIdentity.h" />
     <ClInclude Include="src\api\ArtworkApi.h" />

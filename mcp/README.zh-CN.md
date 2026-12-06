@@ -144,7 +144,7 @@ npm start
 工具的注解对其中每个 action 都成立，所以只读工具不会改动任何东西。调用到达 foobar2000 之前，服务器按所选方法自己的声明检查参数；方法会拒绝的情况以工具错误返回，说明问题并列出该方法接受的参数。返回值就是该方法经 `fb2k.invoke()` 返回的内容，以紧凑 JSON 给出。`artwork.getCurrent` 与 `artwork.getForTrack` 例外：封面以图片返回，其余字段仍是 JSON。
 
 <!-- mcp-tools:begin -->
-**10 个 Bridge 工具**，覆盖 96 个宿主方法，按命名空间与是否改动东西分组；页面工具见下文。每个工具接收 `action`（要调用的宿主方法），该方法的参数与它并列传入。带 `?` 的参数可以省略；参数的类型、取值范围与默认值见各工具的输入 schema。
+**10 个 Bridge 工具**，覆盖 97 个宿主方法，按命名空间与是否改动东西分组；页面工具见下文。每个工具接收 `action`（要调用的宿主方法），该方法的参数与它并列传入。带 `?` 的参数可以省略；参数的类型、取值范围与默认值见各工具的输入 schema。
 
 ### `fb2k_playback_read`
 
@@ -272,15 +272,16 @@ npm start
 
 ### `fb2k_library_read`
 
-只读 · 4 个 action
+只读 · 5 个 action
 
-读取媒体库：用 foobar2000 查询语法搜索（如 `artist IS Beatles`），列出专辑或艺术家，以及取统计数据。结果分页返回；少要几个 `fields` 可以让结果更短。不改动任何东西。
+读取媒体库：用 foobar2000 查询语法搜索（如 `artist IS Beatles`），列出专辑或艺术家，仅走 metadb 缓存按任意标签分组计数（零水合），以及取统计数据。结果分页返回；少要几个 `fields` 可以让结果更短。不改动任何东西。
 
 | Action | 参数 | 说明 |
 |--------|--------|-------------|
 | `library.search` | `query`, `offset?`, `limit?`, `fields?` | 分页检索符合 foobar2000 查询表达式的曲目，固定按媒体库原生顺序排列（支持传入 `SORT BY` 子句但不生效）；查询解析失败时以 `INVALID_PARAMS` 失败（`details.param` 为 `query`）；`query` 为空或媒体库未启用时均返回空列表；数据在后台线程序列化写出 |
 | `library.getAlbums` | `sort?`, `query?`, `offset?`, `limit?`, `includeTracks?`, `useCache?` | 获取全媒体库专辑列表，按专辑名加专辑艺术家归组并跳过缺失 `album` 标签的曲目；完整查询结果（`offset: 0`、未传 `includeTracks` 且全部专辑均在 `limit` 内）将缓存至媒体库变更，后续参数一致的调用直接复用缓存；归组缓存同时共享给 `library.getAlbumTracks`，避免重复全库遍历；媒体库未启用时返回空列表 |
 | `library.getArtists` | `sort?`, `limit?`, `includeAlbums?` | 获取全媒体库所有署名艺术家及其参与统计；多值 `artist` 的每个取值单独成行；全库扫描结果将缓存至媒体库变更；媒体库未启用时以 `LIBRARY_DISABLED` 失败 |
+| `library.countByField` | `field`, `separator?`, `limit?` | 按任意元数据字段对媒体库曲目分组计数（含缺失与空值统计），严格只读 foobar2000 内存 metadb 缓存（`metadb_handle::get_info_ref(info)`），零文件读取、零云盘水合；单轨内重复多值按 `MetaValues` 语义去重后再计数；缓存未命中或仅有部分信息的曲目单独计入 `unknown`，不归入 `missing`；媒体库未启用时以 `LIBRARY_DISABLED` 失败 |
 | `library.getStats` | — | 获取全媒体库汇总统计计数；每次调用均实时遍历全库，媒体库未启用时各项计数均为 `0` |
 
 ### `fb2k_queue_edit`

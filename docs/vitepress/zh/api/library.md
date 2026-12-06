@@ -1174,6 +1174,42 @@ if (res2.success === false) throw new Error(res2.error);
 const { values: artists } = res2;
 ```
 
+### library.countByField
+
+<!-- api-schema:begin library.countByField -->
+按任意元数据字段对媒体库曲目分组计数（含缺失与空值统计），严格只读 foobar2000 内存 metadb 缓存（`metadb_handle::get_info_ref(info)`），零文件读取、零云盘水合；单轨内重复多值按 `MetaValues` 语义去重后再计数；缓存未命中或仅有部分信息的曲目单独计入 `unknown`，不归入 `missing`；媒体库未启用时以 `LIBRARY_DISABLED` 失败
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `field` | `string` | 是 | 待分组计数的元数据标签名称（如 `genre`、`mood`、`date`、`artist`）不能为空。 |
+| `separator` | `string` | 否 | 可选分隔符；非空时按此字符串拆分各标签值、裁剪首尾空白并在曲内去重，为空字符串时按整值去重统计默认 `""`。 |
+| `limit` | `integer` | 否 | `values` 最多返回的不同取值条数；传 `0` 时仅返回汇总计数不小于 `0`。默认 `200`。 |
+
+**返回值**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `field` | `string` | 请求传入的原样字段名称 |
+| `total` | `integer` | 参与统计的媒体库曲目总数（恒等于 `counted + missing + unknown`） |
+| `counted` | `integer` | 缓存完整且该字段至少包含一个非空取值的曲目数 |
+| `missing` | `integer` | 缓存完整且确认缺失该字段或取值全为空的曲目数 |
+| `unknown` | `integer` | metadb 缓存未命中、不完整（partial）或句柄无效而无法判定的曲目数 |
+| `values` | `FieldCountEntry[]` | 按 `trackCount` 降序（同数按 `value` 升序）排列的取值计数列表，受 `limit` 截断 |
+| `values[].value` | `string` | 标签去重取值内容 |
+| `values[].trackCount` | `integer` | 携带该取值的去重曲目数（单轨内同值重复仅计一次） |
+| `truncated` | `boolean` | 值清单是否因超过 `limit` 而被截断 |
+| `hydration` | `"none"` | 水合保证：恒为 `"none"`（100% 走 metadb 内存缓存，零文件读取） |
+
+成功时 `success` 为 `true`；失败时返回 `{ success: false, error, code }`，`code` 见[错误码](../reference/errors.md)。
+<!-- api-schema:end -->
+
+```js
+// 严格零水合：仅从 metadb 缓存统计标签分布与缺失/未知曲目数
+const mood = await fb2k.invoke('library.countByField', { field: 'mood', limit: 100 });
+if (mood.success === false) throw new Error(mood.error);
+console.log(mood.total, mood.counted, mood.missing, mood.unknown, mood.hydration);
+```
+
 ## 使用说明
 
 - `asyncResult` 默认是 `false`。完整媒体库请求启用该项后，立即返回 `{ pending, requestId }`；完成后的 `{ requestId, tracks, items, total, offset, limit, fromCache }` 会通过 `library:getAllResult` 发送给发起调用的 WebView。

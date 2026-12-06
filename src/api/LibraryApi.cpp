@@ -6,6 +6,7 @@
 #include "api/CallerContext.h"
 #include "api/ErrorEnvelope.h"
 #include "api/EventEmit.h"
+#include "api/LibraryFieldAgg.h"
 #include "api/MetaAccess.h"
 #include "api/PlaylistApi.h"
 #include "api/PlaylistLock.h"
@@ -33,43 +34,6 @@
 #include "utils/StringUtils.h"
 #include "utils/SubsongUtils.h"
 
-
-// ============================================
-// Helper: 按分隔符拆分字符串并累计计数（trim 前后空白）
-// ============================================
-static void SplitAndCount(const char *val, const std::string &separator,
-                          std::map<std::string, int> &valueCount) {
-  if (separator.empty()) {
-    valueCount[val]++;
-    return;
-  }
-  std::string strVal(val);
-  size_t start = 0;
-  while (start < strVal.size()) {
-    size_t pos = strVal.find(separator, start);
-    if (pos == std::string::npos) pos = strVal.size();
-    size_t begin = start;
-    size_t end = pos;
-    while (begin < end && (strVal[begin] == ' ' || strVal[begin] == '\t')) begin++;
-    while (end > begin && (strVal[end - 1] == ' ' || strVal[end - 1] == '\t')) end--;
-    if (end > begin) {
-      valueCount[strVal.substr(begin, end - begin)]++;
-    }
-    start = pos + separator.size();
-  }
-}
-
-// Helper: 从单条 track 的 file_info 中收集指定字段的值
-static void CollectFieldValues(const file_info &info, const std::string &field,
-                               const std::string &separator,
-                               std::map<std::string, int> &valueCount) {
-  t_size valCount = info.meta_get_count_by_name(field.c_str());
-  for (t_size j = 0; j < valCount; j++) {
-    const char *val = info.meta_get(field.c_str(), j);
-    if (!val || !*val) continue;
-    SplitAndCount(val, separator, valueCount);
-  }
-}
 
 // ============================================
 // Helper Structures
@@ -1876,14 +1840,41 @@ api::Result<lb::GetGenresResult> LibraryGetGenres(const lb::GetGenresParams& /*p
 }
 
 
-// ========== Field Values (Tag System) ==========
+// ========== Field Values / Field Count Aggregation (Tag System) ==========
+// 零水合媒体库字段聚合共用遍历：
+// 1. 仅走 library_manager::get_all_items 获取内存中的 metadb_handle_list；
+// 2. 仅调用双参重载 item->get_info_ref(infoContainer) 读取宿主内存 / 本机 metadb.sqlite 缓存，
+//    严禁调用 get_full_info_ref / input_entry / FormatTrack / ReadInfoFromFileIfUncached；
+// 3. 句柄无效、get_info_ref 返回 false、容器无效或 isInfoPartial() 为 true 一律归入 unknown，
+//    绝不误判为 missing；
+// 4. 单轨内多值走 MetaValues（单次 meta_find + SafeUtf8 + 曲内去重），非空 separator 在
+//    LibraryFieldAgg.h 内拆分裁剪后再次曲内去重。
+api::library_field_agg::FieldAggregationSummary AggregateLibraryField(
+    const metadb_handle_list& items,
+    const std::string& field,
+    const std::string& separator,
+    size_t limit) {
+  return api::library_field_agg::AggregateTracks(
+      items.get_count(),
+      [&](size_t index, std::vector<std::string>& outValues) -> bool {
+        const auto& item = items[index];
+        if (!item.is_valid()) return false;
+
+        metadb_info_container::ptr infoContainer;
+        if (!item->get_info_ref(infoContainer) || !infoContainer.is_valid() ||
+            infoContainer->isInfoPartial()) {
+          return false;
+        }
+
+        outValues = MetaValues(infoContainer->info(), field.c_str());
+        return true;
+      },
+      separator, limit);
+}
+
 // library.getFieldValues - Aggregate unique values for any metadata field
 // Generalized version of getGenres: supports multi-value fields and separator splitting
 api::Result<lb::GetFieldValuesResult> LibraryGetFieldValues(const lb::GetFieldValuesParams& p) {
-  const std::string &field = p.field;
-  const std::string &separator = p.separator;
-  const size_t limit = ToSize(p.limit);
-
   auto lib = library_manager::get();
   if (!lib->is_library_enabled()) {
     return api::Fail("Library not enabled", ApiErrorCode::LIBRARY_DISABLED,
@@ -1893,47 +1884,48 @@ api::Result<lb::GetFieldValuesResult> LibraryGetFieldValues(const lb::GetFieldVa
   metadb_handle_list items;
   lib->get_all_items(items);
 
-  std::map<std::string, int> valueCount;
-
-  for (size_t i = 0; i < items.get_count(); i++) {
-    auto &item = items[i];
-    if (!item.is_valid()) continue;
-
-    // 使用 get_info_ref() 避免 file_info_impl 值拷贝，大库性能显著更好
-    metadb_info_container::ptr infoContainer = item->get_info_ref();
-    if (!infoContainer.is_valid()) continue;
-
-    CollectFieldValues(infoContainer->info(), field, separator, valueCount);
-  }
-
-  // 按 trackCount 降序排列
-  struct ValueEntry {
-    std::string name;
-    int count;
-  };
-  std::vector<ValueEntry> sorted;
-  sorted.reserve(valueCount.size());
-  for (auto &[name, count] : valueCount) {
-    sorted.push_back({name, count});
-  }
-  std::sort(sorted.begin(), sorted.end(),
-            [](const ValueEntry &a, const ValueEntry &b) {
-              return a.count > b.count;
-            });
-
-  // 截断到 limit
-  if (sorted.size() > limit) sorted.resize(limit);
+  const auto summary = AggregateLibraryField(items, p.field, p.separator, ToSize(p.limit));
 
   lb::GetFieldValuesResult result;
-  result.values.reserve(sorted.size());
-  for (auto &entry : sorted) {
+  result.values.reserve(summary.values.size());
+  for (const auto& entry : summary.values) {
     lb::LibraryValueCount row;
-    row.name = StringUtils::SafeUtf8(entry.name);
-    row.trackCount = entry.count;
+    row.name = entry.value;
+    row.trackCount = entry.trackCount;
     result.values.push_back(std::move(row));
   }
-  result.total = static_cast<std::int64_t>(valueCount.size());
-  result.field = field;
+  result.total = summary.distinctTotal;
+  result.field = p.field;
+  return result;
+}
+
+// library.countByField - Zero-hydration metadb-cache-only track grouping by any tag field
+api::Result<lb::CountByFieldResult> LibraryCountByField(const lb::CountByFieldParams& p) {
+  auto lib = library_manager::get();
+  if (!lib->is_library_enabled()) {
+    return api::Fail("Library not enabled", ApiErrorCode::LIBRARY_DISABLED);
+  }
+
+  metadb_handle_list items;
+  lib->get_all_items(items);
+
+  const auto summary = AggregateLibraryField(items, p.field, p.separator, ToSize(p.limit));
+
+  lb::CountByFieldResult result;
+  result.field = p.field;
+  result.total = summary.total;
+  result.counted = summary.counted;
+  result.missing = summary.missing;
+  result.unknown = summary.unknown;
+  result.values.reserve(summary.values.size());
+  for (const auto& entry : summary.values) {
+    lb::FieldCountEntry row;
+    row.value = entry.value;
+    row.trackCount = entry.trackCount;
+    result.values.push_back(std::move(row));
+  }
+  result.truncated = summary.truncated;
+  result.hydration = "none";
   return result;
 }
 
@@ -2620,6 +2612,7 @@ void RegisterLibraryApi() {
     api::RegisterApi("library.addToPlaylist", LibraryAddToPlaylist);
     api::RegisterApi("library.getArtistAlbums", LibraryGetArtistAlbums);
     api::RegisterApi("library.getFieldValues", LibraryGetFieldValues);
+    api::RegisterApi("library.countByField", LibraryCountByField);
     api::RegisterApiDeferred("library.query", LibraryQueryDeferred);
     api::RegisterApi("library.getChanges", LibraryGetChanges);
     api::RegisterApiDeferred("library.getTracks", LibraryGetTracksDeferred);

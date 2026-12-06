@@ -59,9 +59,9 @@ describe("工具面", () => {
         ]);
     });
 
-    it("共 96 个 action，每个宿主方法只属于一个工具", () => {
+    it("共 97 个 action，每个宿主方法只属于一个工具", () => {
         const all = bridgeTools.flatMap((t) => Object.keys(t.actions));
-        expect(all).toHaveLength(96);
+        expect(all).toHaveLength(97);
         expect(new Set(all).size).toBe(all.length);
     });
 
@@ -231,6 +231,16 @@ describe("覆盖表的限制", () => {
         const merged = Object.keys(tool("fb2k_library_read").inputSchema.properties);
         expect(merged).not.toContain("includeCover");
         expect(merged).not.toContain("coverMaxSize");
+        expect(tool("fb2k_library_read").actions).toHaveProperty("library.countByField");
+        expect(keys("library.countByField")).toEqual(["field", "separator", "limit"]);
+        expect(action("library.countByField").required).toEqual(["field"]);
+        expect(property("library.countByField", "separator").default).toBe("");
+        expect(property("library.countByField", "limit")).toMatchObject({
+            type: "integer",
+            minimum: 0,
+            maximum: 1000,
+            default: 200,
+        });
     });
 
     it("必须点名目标的 action", () => {

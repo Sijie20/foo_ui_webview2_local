@@ -35,6 +35,9 @@ struct GetArtistAlbumsResult;
 struct GetArtistAlbumsParams;
 struct GetFieldValuesResult;
 struct GetFieldValuesParams;
+struct FieldCountEntry;
+struct CountByFieldResult;
+struct CountByFieldParams;
 struct LibraryRootInfo;
 struct GetRootsResult;
 struct GetRootsParams;
@@ -102,6 +105,9 @@ inline json ToJson(const GetArtistAlbumsResult& v);
 inline bool FromJson(const json& j, GetArtistAlbumsParams& out, std::string& error, const std::string& where = {});
 inline json ToJson(const GetFieldValuesResult& v);
 inline bool FromJson(const json& j, GetFieldValuesParams& out, std::string& error, const std::string& where = {});
+inline json ToJson(const FieldCountEntry& v);
+inline json ToJson(const CountByFieldResult& v);
+inline bool FromJson(const json& j, CountByFieldParams& out, std::string& error, const std::string& where = {});
 inline json ToJson(const LibraryRootInfo& v);
 inline json ToJson(const GetRootsResult& v);
 inline bool FromJson(const json& j, GetRootsParams& out, std::string& error, const std::string& where = {});
@@ -455,6 +461,67 @@ struct GetFieldValuesParams {
 };
 
 inline bool FromJson(const json& j, GetFieldValuesParams& out, std::string& error, const std::string& where) {
+    api::params::Reader r(j, error, where);
+    return r.IsObject()
+        && r.OnlyKeys({"field", "separator", "limit"})
+        && r.Required("field", out.field)
+        && r.MinLength("field", out.field, 1)
+        && r.Optional("separator", out.separator)
+        && r.Optional("limit", out.limit)
+        && r.Range("limit", out.limit, std::optional<std::int64_t>(0), std::nullopt);
+}
+
+struct FieldCountEntry {
+    static constexpr std::array<std::string_view, 2> kFields{{"value", "trackCount"}};
+
+    std::string value{};
+    std::int64_t trackCount{};
+};
+
+inline json ToJson(const FieldCountEntry& v) {
+    json j = json::object();
+    api::results::Put(j, "value", v.value);
+    api::results::Put(j, "trackCount", v.trackCount);
+    return j;
+}
+
+struct CountByFieldResult {
+    static constexpr std::array<std::string_view, 8> kFields{{"field", "total", "counted", "missing", "unknown", "values", "truncated", "hydration"}};
+
+    std::string field{};
+    std::int64_t total{};
+    std::int64_t counted{};
+    std::int64_t missing{};
+    std::int64_t unknown{};
+    std::vector<FieldCountEntry> values{};
+    bool truncated{};
+    std::string hydration{};
+};
+
+inline json ToJson(const CountByFieldResult& v) {
+    json j = json::object();
+    api::results::Put(j, "field", v.field);
+    api::results::Put(j, "total", v.total);
+    api::results::Put(j, "counted", v.counted);
+    api::results::Put(j, "missing", v.missing);
+    api::results::Put(j, "unknown", v.unknown);
+    api::results::Put(j, "values", v.values);
+    api::results::Put(j, "truncated", v.truncated);
+    api::results::Put(j, "hydration", v.hydration);
+    return j;
+}
+
+struct CountByFieldParams {
+    static constexpr const char* kMethod = "library.countByField";
+    static constexpr std::array<api::params::PathParam, 0> kPathParams{};
+    using Result = CountByFieldResult;
+
+    std::string field{};
+    std::string separator = "";
+    std::int64_t limit = 200;
+};
+
+inline bool FromJson(const json& j, CountByFieldParams& out, std::string& error, const std::string& where) {
     api::params::Reader r(j, error, where);
     return r.IsObject()
         && r.OnlyKeys({"field", "separator", "limit"})
