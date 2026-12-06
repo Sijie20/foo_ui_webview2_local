@@ -386,7 +386,9 @@ describe("guarded metadata write sequence", () => {
                     },
                 });
                 expect(res.isError, profile).toBe(false);
-                expect(resultText(res), profile).toContain("[Truncated:");
+                const body = resultText(res);
+                expect(body.length, profile).toBeLessThanOrEqual(50);
+                expect(JSON.parse(body), profile).toMatchObject({ truncated: true });
                 expect(h.call.mock.calls.map(([m]) => m), profile).toEqual([
                     "metadata.writeLocks",
                     "metadata.write",

@@ -876,7 +876,7 @@ describe("registerBridgeTools integration", () => {
         }
     });
 
-    it("returns compact JSON and cuts a result longer than the limit", async () => {
+    it("returns compact JSON and safely truncates a result longer than the limit", async () => {
         const h = await createHarness({ maxResponseChars: 40 }, { rows: "x".repeat(100) });
         try {
             const result = await h.client.callTool({
@@ -886,8 +886,8 @@ describe("registerBridgeTools integration", () => {
             const body = text(result);
 
             expect(result.isError).not.toBe(true);
-            expect(body.startsWith('{"rows":"xxxx')).toBe(true);
-            expect(body).toMatch(/\n\[Truncated: the result has 111 characters and this server returns at most 40\./);
+            expect(body.length).toBeLessThanOrEqual(40);
+            expect(JSON.parse(body)).toMatchObject({ truncated: true });
         } finally {
             await h.close();
         }
