@@ -139,6 +139,7 @@
     <ClCompile Include="test_error_envelope.cpp" />
     <ClCompile Include="test_base64.cpp" />
     <ClCompile Include="test_tag_write_guard.cpp" />
+    <ClCompile Include="test_write_cloud_preflight.cpp" />
     <ClCompile Include="test_guid_utils.cpp" />
     <ClCompile Include="test_artwork_cache_key.cpp" />
     <ClCompile Include="test_artwork_cache_p1.cpp" />

@@ -18,14 +18,31 @@
 
 namespace cloud_state {
 
-// Win32 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS：OneDrive 云占位符（在线可用）标志。
+// Win32 云占位符/脱机属性位（触发内容水合的三标志，与 utils/SlowMediaPath.h 对齐）。
 // 与 winnt.h 的同名宏同值；此头不引 Windows.h，故按字面量定义并在可用时静态核对。
 inline constexpr std::uint32_t kFileAttributeRecallOnDataAccess = 0x00400000u;
+inline constexpr std::uint32_t kFileAttributeRecallOnOpen       = 0x00040000u;
+inline constexpr std::uint32_t kFileAttributeOffline            = 0x00001000u;
+inline constexpr std::uint32_t kFileAttributeHydrationMask =
+    kFileAttributeRecallOnDataAccess | kFileAttributeRecallOnOpen | kFileAttributeOffline;
 
 #ifdef FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
 static_assert(kFileAttributeRecallOnDataAccess == FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
               "FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS changed; update cloud_state");
 #endif
+#ifdef FILE_ATTRIBUTE_RECALL_ON_OPEN
+static_assert(kFileAttributeRecallOnOpen == FILE_ATTRIBUTE_RECALL_ON_OPEN,
+              "FILE_ATTRIBUTE_RECALL_ON_OPEN changed; update cloud_state");
+#endif
+#ifdef FILE_ATTRIBUTE_OFFLINE
+static_assert(kFileAttributeOffline == FILE_ATTRIBUTE_OFFLINE,
+              "FILE_ATTRIBUTE_OFFLINE changed; update cloud_state");
+#endif
+
+// 仅凭 Win32 属性位判断打开/读取该路径是否会触发云端水合或脱机召回（零内容读）。
+inline constexpr bool NeedsHydration(std::uint32_t attrs) noexcept {
+    return (attrs & kFileAttributeHydrationMask) != 0;
+}
 
 // 单批路径上限（与 schema 文档一致）。超过时整次调用以 INVALID_PARAMS 失败，
 // 而不是静默截断：静默截断会让调用方以为剩余路径已检查。
@@ -39,13 +56,13 @@ struct PathState {
 };
 
 // 由 GetFileAttributesW 的结果判定。`exists` 为 false 时其余字段保持 false / 0。
-// `local` 的精确定义：exists && !(attrs & RECALL_ON_DATA_ACCESS)。
+// `local` 的精确定义：exists && !NeedsHydration(attrs)。
 inline PathState Classify(bool exists, std::uint32_t attrs) {
     PathState state;
     state.exists = exists;
     state.attrs = exists ? attrs : 0;
     if (!exists) return state;
-    state.placeholder = (attrs & kFileAttributeRecallOnDataAccess) != 0;
+    state.placeholder = NeedsHydration(attrs);
     state.local = !state.placeholder;
     return state;
 }

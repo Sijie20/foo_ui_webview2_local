@@ -2348,7 +2348,7 @@ export const bridgeTools: readonly ToolDefinition[] = [
     },
     {
         "name": "fb2k_track_write",
-        "description": "Change track files: write tags to one file or many (a `null` value removes a tag), set a rating, and embed or remove cover art.\n\nPass one of these as `action`, with the parameters it lists; `?` marks an optional one.\n- metadata.write(path, tags, cueIndex?): Write/update metadata tags of a file (null or empty string removes the tag)\n- metadata.writeBatch(items): Batch write metadata tags for multiple files\n- rating.set(path?, rating, cueIndex?): Set track rating (0-5, 0=unrated). Uses foo_playcount context menu first, falls back to RATING tag\n- metadata.embedArtwork(path, imageData, type?, target?, filename?): Write artwork into an audio file's tag container or as a sidecar in its directory. Use target [\"file\"] to save a fb2k-recognized external image (e.g. cover.jpg) next to the audio — works for CUE / container formats where album_art_editor cannot embed. CUE / |subsong:N paths share one sidecar per directory.\n- metadata.removeEmbeddedArt(path, type?, removeAll?): Remove embedded artwork from an audio file",
+        "description": "Change track files: write tags to one file or many (a `null` value removes a tag), set a rating, and embed or remove cover art.\n\nPass one of these as `action`, with the parameters it lists; `?` marks an optional one.\n- metadata.write(path, tags, cueIndex?, dryRun?, allowHydration?): Write/update metadata tags of a file (null or empty string removes the tag)\n- metadata.writeBatch(items, dryRun?, allowHydration?): Batch write metadata tags for multiple files\n- rating.set(path?, rating, cueIndex?): Set track rating (0-5, 0=unrated). Uses foo_playcount context menu first, falls back to RATING tag\n- metadata.embedArtwork(path, imageData, type?, target?, filename?): Write artwork into an audio file's tag container or as a sidecar in its directory. Use target [\"file\"] to save a fb2k-recognized external image (e.g. cover.jpg) next to the audio — works for CUE / container formats where album_art_editor cannot embed. CUE / |subsong:N paths share one sidecar per directory.\n- metadata.removeEmbeddedArt(path, type?, removeAll?): Remove embedded artwork from an audio file",
         "annotations": {
             "readOnlyHint": false,
             "destructiveHint": true,
@@ -2385,6 +2385,14 @@ export const bridgeTools: readonly ToolDefinition[] = [
                 "cueIndex": {
                     "type": "integer",
                     "description": "Subsong index that wins over a suffix in `path`; negative values are ignored."
+                },
+                "dryRun": {
+                    "type": "boolean",
+                    "description": "When `true`, inspect target cloud attributes without reading file contents, acquiring locks or queuing any write, and return the preflight summary under `preflight`."
+                },
+                "allowHydration": {
+                    "type": "boolean",
+                    "description": "Whether to allow writing online-only / offline cloud placeholder files that would trigger hydration. Omitted defaults to `false` on the host (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`)."
                 },
                 "items": {
                     "type": "array",
@@ -2476,6 +2484,13 @@ export const bridgeTools: readonly ToolDefinition[] = [
                         "cueIndex": {
                             "type": "integer",
                             "default": -1
+                        },
+                        "dryRun": {
+                            "type": "boolean",
+                            "default": false
+                        },
+                        "allowHydration": {
+                            "type": "boolean"
                         }
                     },
                     "required": [
@@ -2510,6 +2525,13 @@ export const bridgeTools: readonly ToolDefinition[] = [
                                 ],
                                 "additionalProperties": false
                             }
+                        },
+                        "dryRun": {
+                            "type": "boolean",
+                            "default": false
+                        },
+                        "allowHydration": {
+                            "type": "boolean"
                         }
                     },
                     "required": [

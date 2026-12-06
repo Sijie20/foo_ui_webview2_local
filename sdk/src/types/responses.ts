@@ -500,6 +500,7 @@ export type ApiErrorCode =
     | 'NOT_FOUND'         // Target resource does not exist.
     | 'LOCKED'            // Playlist locked, etc.
     | 'WRITE_LOCKED'      // A metadata write already holds the file lock.
+    | 'CLOUD_HYDRATION_REQUIRED' // Target file is an online-only cloud placeholder and allowHydration is false.
     | 'NOT_SUPPORTED'     // The environment or the data does not support the operation.
     | 'PANEL_MODE_UNSUPPORTED' // Called from a DUI/CUI panel; the method needs the standalone window.
     | 'LIBRARY_DISABLED'  // Media library not enabled.

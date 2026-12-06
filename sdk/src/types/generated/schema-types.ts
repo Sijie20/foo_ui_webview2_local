@@ -306,7 +306,7 @@ export interface CloudPathState {
     exists: boolean;
     /** Whether the path exists and its content is local, i.e. reading it would not need the cloud to supply data. */
     local: boolean;
-    /** Whether the path exists and is a cloud placeholder that would be hydrated by a read (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` set). Directory entries are the same shape: the directory itself being a placeholder is reported here too. */
+    /** Whether the path exists and is a cloud placeholder or offline-tiered entry that would be hydrated by a read (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`, `FILE_ATTRIBUTE_RECALL_ON_OPEN`, or `FILE_ATTRIBUTE_OFFLINE` set). Directory entries are the same shape: the directory itself being a placeholder is reported here too. */
     placeholder: boolean;
     /** Raw Win32 file attribute bits (`GetFileAttributesW`), present when `exists` is `true`. `FILE_ATTRIBUTE_DIRECTORY` (`0x10`) tells a directory entry from a file entry. */
     attrs?: number;
@@ -1293,6 +1293,42 @@ export interface MetadataReadBatchItem {
     tags?: Record<string, JsonValue>;
     /** Why this row failed, such as `Failed to get track info`; present when `success` is `false`. */
     error?: string;
+}
+
+/**
+ * One distinct physical file that would be hydrated by a metadata write.
+ */
+export interface MetadataWritePreflightItem {
+    /** First requested track path that resolves to this physical file. */
+    path: string;
+    /** Resolved local native filesystem path of the physical file. */
+    filePath: string;
+    /** Number of requested tracks in this call that share this physical file. */
+    trackCount: number;
+    /** Estimated logical file size in bytes from filesystem metadata (zero content read); omitted when unavailable. */
+    estimatedBytes?: number;
+    /** Raw Win32 file attribute bits that flagged this file as requiring hydration. */
+    attrs: number;
+}
+
+/**
+ * Zero-hydration cloud preflight summary returned when `dryRun` is `true`.
+ */
+export interface MetadataWritePreflight {
+    /** Total number of requested track entries inspected. */
+    trackCount: number;
+    /** Number of distinct physical files resolved from the requested tracks (CUE / multi-subsong tracks sharing one file are counted once). */
+    fileCount: number;
+    /** Estimated total bytes across distinct physical files that would be hydrated (zero content read). */
+    estimatedBytes: number;
+    /** Number of distinct entries whose cloud state could not be determined from local file attributes (e.g. non-local URI, network share, or missing file). */
+    unknown: number;
+    /** Total number of distinct physical files that would trigger hydration (before truncation). */
+    toHydrateTotal: number;
+    /** `true` when `toHydrate` was truncated to the response cap (`toHydrate.length < toHydrateTotal`). */
+    truncated: boolean;
+    /** Distinct physical files that would trigger hydration, capped to avoid oversized responses. */
+    toHydrate: MetadataWritePreflightItem[];
 }
 
 /**

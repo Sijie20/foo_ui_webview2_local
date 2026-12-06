@@ -72,8 +72,11 @@ export interface Api {
    * non-ASCII tag text after the write is refused with `NOT_SUPPORTED` (`details.reason` is
    * `wavInfoNonAscii`) and left untouched, because foobar2000 stores WAV tag text as ASCII in the
    * RIFF INFO chunk and turns every other character into `?`. A conflicting file lock fails
-   * with `WRITE_LOCKED` and a `holder`.
-   * @zh 将针对单个曲目的标签写入请求加入后台队列并立即返回；foobar2000 宿主在后台线程执行物理文件写入，并在操作完成后向所有窗口广播 `metadata:writeComplete` 事件；无有效待写标签时直接返回成功且不派发；目标为 WAV 且写入后标签含非 ASCII 文本时以 `NOT_SUPPORTED` 拒绝（`details.reason` 为 `wavInfoNonAscii`），因为 WAV 的 RIFF INFO 块里只存 ASCII，其余字符会变成 `?`。文件锁冲突时返回 `WRITE_LOCKED` 和 `holder`
+   * with `WRITE_LOCKED` and a `holder`. Pass `dryRun: true` to run a zero-hydration cloud
+   * preflight without writing; when `dryRun` is `false` and `allowHydration` is `false` (the host
+   * default), an online-only cloud placeholder is refused with `CLOUD_HYDRATION_REQUIRED` and
+   * structured `details`.
+   * @zh 将针对单个曲目的标签写入请求加入后台队列并立即返回；foobar2000 宿主在后台线程执行物理文件写入，并在操作完成后向所有窗口广播 `metadata:writeComplete` 事件；无有效待写标签时直接返回成功且不派发；目标为 WAV 且写入后标签含非 ASCII 文本时以 `NOT_SUPPORTED` 拒绝（`details.reason` 为 `wavInfoNonAscii`），因为 WAV 的 RIFF INFO 块里只存 ASCII，其余字符会变成 `?`。文件锁冲突时返回 `WRITE_LOCKED` 和 `holder`。传入 `dryRun: true` 仅执行零水合云状态预检而不写入；当 `dryRun` 为 `false` 且 `allowHydration` 为 `false`（宿主默认）时，云端占位文件会被以 `CLOUD_HYDRATION_REQUIRED` 及结构化 `details` 拒绝
    * @effect destructive
    * @idempotent
    */
@@ -83,11 +86,15 @@ export interface Api {
    * Queue one `metadata.write` per entry and report how many went through. A dispatched write
    * reports its own outcome later as `metadata:writeComplete`, so a file that does not exist
    * still counts here. The batch reserves all files it will write before it queues any item.
-   * A lock conflict fails the whole batch with `WRITE_LOCKED` and a `busy` list. Other
-   * entry-level failures still return `OPERATION_FAILED` with `successCount`, `failCount` and
-   * `errors` while letting the valid entries queue. The response and all completion events for
-   * this batch share one `requestId`.
-   * @zh 批量排入标签写入并报告入队数量；已派发的单项独立广播 `metadata:writeComplete`（不存在的文件也可入队）。批次先占用所有待写文件的锁，任一锁冲突则整批以 `WRITE_LOCKED` 失败并返回 `busy`。其余逐项错误仍以 `OPERATION_FAILED` 返回 `successCount`、`failCount` 和 `errors`，合法项照常入队。回执与本批所有完成事件共用同一个 `requestId`
+   * A lock conflict fails the whole batch with `WRITE_LOCKED` and a `busy` list. Pass
+   * `dryRun: true` to run a zero-hydration cloud preflight without locking or queuing writes;
+   * when `dryRun` is `false` and `allowHydration` is `false` (the host default), any online-only
+   * cloud placeholder detected during preflight or the pre-dispatch re-check fails the whole
+   * batch with `CLOUD_HYDRATION_REQUIRED` and structured `details` before any item is queued.
+   * Other entry-level failures still return `OPERATION_FAILED` with `successCount`, `failCount`
+   * and `errors` while letting the valid entries queue. The response and all completion events
+   * for this batch share one `requestId`.
+   * @zh 批量排入标签写入并报告入队数量；已派发的单项独立广播 `metadata:writeComplete`（不存在的文件也可入队）。批次先占用所有待写文件的锁，任一锁冲突则整批以 `WRITE_LOCKED` 失败并返回 `busy`。传入 `dryRun: true` 仅执行零水合云状态预检而不加锁、不派发；当 `dryRun` 为 `false` 且 `allowHydration` 为 `false`（宿主默认）时，预检或派发前复检命中任一云端占位文件均在派发前整批以 `CLOUD_HYDRATION_REQUIRED` 及结构化 `details` 拒绝（不发生部分写入）。其余逐项错误仍以 `OPERATION_FAILED` 返回 `successCount`、`failCount` 和 `errors`，合法项照常入队。回执与本批所有完成事件共用同一个 `requestId`
    * @effect destructive
    * @idempotent
    */
@@ -668,6 +675,97 @@ interface WriteParams {
    * @default -1
    */
   cueIndex?: Int;
+  /**
+   * When `true`, inspect target cloud attributes without reading file contents, acquiring locks
+   * or queuing any write, and return the preflight summary under `preflight`.
+   * @zh 为 `true` 时仅按文件属性执行零水合写前预检，不读文件内容、不加锁、不派发写入，并在 `preflight` 返回汇总
+   * @default false
+   */
+  dryRun?: boolean;
+  /**
+   * Whether to allow writing online-only / offline cloud placeholder files that would trigger
+   * hydration. Omitted defaults to `false` on the host (MCP applies profile-based defaults:
+   * `false` in `user`, `true` in `dev`).
+   * @zh 是否允许写入需要水合的云端占位/脱机文件；宿主侧省略时默认 `false`（MCP 侧按 profile 注入默认值：`user` 为 `false`，`dev` 为 `true`）
+   */
+  allowHydration?: boolean;
+}
+
+/**
+ * One distinct physical file that would be hydrated by a metadata write.
+ * @zh 本次元数据写入将会触发水合的单个去重物理文件条目
+ */
+interface MetadataWritePreflightItem {
+  /**
+   * First requested track path that resolves to this physical file.
+   * @zh 指向该物理文件的首个请求曲目路径
+   */
+  path: string;
+  /**
+   * Resolved local native filesystem path of the physical file.
+   * @zh 解析后的本地原生物理文件路径
+   */
+  filePath: string;
+  /**
+   * Number of requested tracks in this call that share this physical file.
+   * @zh 本次调用中共享该物理文件的曲目条数
+   */
+  trackCount: Int;
+  /**
+   * Estimated logical file size in bytes from filesystem metadata (zero content read);
+   * omitted when unavailable.
+   * @zh 仅凭文件系统元数据估算的逻辑文件字节数（零内容读）；不可得时省略
+   */
+  estimatedBytes?: Int;
+  /**
+   * Raw Win32 file attribute bits that flagged this file as requiring hydration.
+   * @zh 触发水合判定的原始 Win32 文件属性位
+   */
+  attrs: Int;
+}
+
+/**
+ * Zero-hydration cloud preflight summary returned when `dryRun` is `true`.
+ * @zh `dryRun` 为 `true` 时返回的零水合写前云状态预检汇总
+ */
+interface MetadataWritePreflight {
+  /**
+   * Total number of requested track entries inspected.
+   * @zh 本次检查的请求曲目总条数
+   */
+  trackCount: Int;
+  /**
+   * Number of distinct physical files resolved from the requested tracks (CUE / multi-subsong
+   * tracks sharing one file are counted once).
+   * @zh 去重后的物理文件数（CUE/整轨多曲共享同一文件只计一次）
+   */
+  fileCount: Int;
+  /**
+   * Estimated total bytes across distinct physical files that would be hydrated (zero content read).
+   * @zh 将被水合的去重物理文件总字节数估算（零内容读）
+   */
+  estimatedBytes: Int;
+  /**
+   * Number of distinct entries whose cloud state could not be determined from local file attributes
+   * (e.g. non-local URI, network share, or missing file).
+   * @zh 无法仅凭本地文件属性判定云状态的去重条目数（如非本地 URI、网络共享或文件不存在）
+   */
+  unknown: Int;
+  /**
+   * Total number of distinct physical files that would trigger hydration (before truncation).
+   * @zh 将被水合的去重物理文件总数（截断前）
+   */
+  toHydrateTotal: Int;
+  /**
+   * `true` when `toHydrate` was truncated to the response cap (`toHydrate.length < toHydrateTotal`).
+   * @zh `toHydrate` 清单因超过上限被截断时为 `true`
+   */
+  truncated: boolean;
+  /**
+   * Distinct physical files that would trigger hydration, capped to avoid oversized responses.
+   * @zh 将被水合的去重物理文件清单（已按上限截断，避免大库回执爆量）
+   */
+  toHydrate: MetadataWritePreflightItem[];
 }
 
 interface WriteResult {
@@ -677,16 +775,26 @@ interface WriteResult {
    */
   path: string;
   /**
-   * `No tags to update` when nothing was left to write; otherwise a reminder that the outcome
-   * arrives as `metadata:writeComplete`.
-   * @zh 状态提示说明（无待写内容时返回 `No tags to update`，否则提示通过 `metadata:writeComplete` 广播最终结果）
+   * `No tags to update` when nothing was left to write, a dry-run note when `dryRun` is `true`,
+   * or a reminder that the outcome arrives as `metadata:writeComplete`.
+   * @zh 状态提示说明（无待写内容时为 `No tags to update`，`dryRun` 时为预检提示，否则提示通过 `metadata:writeComplete` 广播最终结果）
    */
   note: string;
   /**
-   * `true` when the write was dispatched; absent when there was nothing to write.
-   * @zh 写入请求是否已成功派发至后台线程；无待写内容时缺省
+   * `true` when the write was dispatched; `false` on `dryRun`; absent when there was nothing to write.
+   * @zh 写入请求是否已成功派发至后台线程；`dryRun` 时为 `false`，无待写内容时缺省
    */
   dispatched?: boolean;
+  /**
+   * `true` when the call ran in `dryRun` mode without queuing a write.
+   * @zh 仅执行 `dryRun` 写前预检而未派发写入时为 `true`
+   */
+  dryRun?: boolean;
+  /**
+   * Zero-hydration cloud preflight summary; present when `dryRun` is `true`.
+   * @zh 零水合写前云状态预检汇总；仅在 `dryRun` 为 `true` 时返回
+   */
+  preflight?: MetadataWritePreflight;
   /**
    * Path of the handle the write targets, as foobar2000 stores it; present when dispatched.
    * @zh 写入操作所针对的曲目句柄存储路径；派发时返回
@@ -734,6 +842,20 @@ interface WriteBatchParams {
    * @pathKey path
    */
   items: MetadataWriteBatchItem[];
+  /**
+   * When `true`, inspect target cloud attributes without reading file contents, acquiring locks
+   * or queuing any write, and return the preflight summary under `preflight`.
+   * @zh 为 `true` 时仅按文件属性执行零水合写前预检，不读文件内容、不加锁、不派发写入，并在 `preflight` 返回汇总
+   * @default false
+   */
+  dryRun?: boolean;
+  /**
+   * Whether to allow writing online-only / offline cloud placeholder files that would trigger
+   * hydration. Omitted defaults to `false` on the host (MCP applies profile-based defaults:
+   * `false` in `user`, `true` in `dev`).
+   * @zh 是否允许写入需要水合的云端占位/脱机文件；宿主侧省略时默认 `false`（MCP 侧按 profile 注入默认值：`user` 为 `false`，`dev` 为 `true`）
+   */
+  allowHydration?: boolean;
 }
 
 /**
@@ -784,6 +906,16 @@ interface WriteBatchResult {
    * @zh 进程内的请求编号，本批次的所有完成事件共用
    */
   requestId: Int;
+  /**
+   * `true` when the call ran in `dryRun` mode without queuing any write.
+   * @zh 仅执行 `dryRun` 写前预检而未派发任何写入时为 `true`
+   */
+  dryRun?: boolean;
+  /**
+   * Zero-hydration cloud preflight summary; present when `dryRun` is `true`.
+   * @zh 零水合写前云状态预检汇总；仅在 `dryRun` 为 `true` 时返回
+   */
+  preflight?: MetadataWritePreflight;
 }
 
 /**

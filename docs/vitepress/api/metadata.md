@@ -357,21 +357,37 @@ await fb2k.invoke('metadata.removeTag', {
 ### metadata.write
 
 <!-- api-schema:begin metadata.write -->
-Queue a tag write to one track and return at once. foobar2000 writes the file in the background and reports the outcome as `metadata:writeComplete`, broadcast to every window. A request that leaves nothing to write succeeds without dispatching. A WAV file that would hold non-ASCII tag text after the write is refused with `NOT_SUPPORTED` (`details.reason` is `wavInfoNonAscii`) and left untouched, because foobar2000 stores WAV tag text as ASCII in the RIFF INFO chunk and turns every other character into `?`. A conflicting file lock fails with `WRITE_LOCKED` and a `holder`.
+Queue a tag write to one track and return at once. foobar2000 writes the file in the background and reports the outcome as `metadata:writeComplete`, broadcast to every window. A request that leaves nothing to write succeeds without dispatching. A WAV file that would hold non-ASCII tag text after the write is refused with `NOT_SUPPORTED` (`details.reason` is `wavInfoNonAscii`) and left untouched, because foobar2000 stores WAV tag text as ASCII in the RIFF INFO chunk and turns every other character into `?`. A conflicting file lock fails with `WRITE_LOCKED` and a `holder`. Pass `dryRun: true` to run a zero-hydration cloud preflight without writing; when `dryRun` is `false` and `allowHydration` is `false` (the host default), an online-only cloud placeholder is refused with `CLOUD_HYDRATION_REQUIRED` and structured `details`.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `path` | `string` | Yes | Track path; a `\|subsong:N` suffix or a trailing `#N` selects a subsong. Must not be empty. |
 | `tags` | `Record<string, any>` | Yes | Tags to change, keyed by name. Names are upper-cased, so keys that differ only in case name the same tag. `null`, an empty string or an empty array removes the tag. A non-empty string array replaces all values of the tag, preserving order, duplicates and whitespace without splitting commas or semicolons. Every array element must be a non-empty string without NUL; an invalid element fails this track with `INVALID_PARAMS` before any of its tags are queued, with the tag name and zero-based element index in the error. A scalar string is written as it is; an integer or a fraction is written as its decimal text (`2.5` becomes `2.500000`). Boolean and object values are ignored. File formats and tag writers may limit multivalue support; the completion event reports the final write result. |
 | `cueIndex` | `integer` | No | Subsong index that wins over a suffix in `path`; negative values are ignored. Default: `-1`. |
+| `dryRun` | `boolean` | No | When `true`, inspect target cloud attributes without reading file contents, acquiring locks or queuing any write, and return the preflight summary under `preflight`. Default: `false`. |
+| `allowHydration` | `boolean` | No | Whether to allow writing online-only / offline cloud placeholder files that would trigger hydration. Omitted defaults to `false` on the host (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`). |
 
 **Returns**
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `path` | `string` | The path as given. |
-| `note` | `string` | `No tags to update` when nothing was left to write; otherwise a reminder that the outcome arrives as `metadata:writeComplete`. |
-| `dispatched` | `boolean` | `true` when the write was dispatched; absent when there was nothing to write. |
+| `note` | `string` | `No tags to update` when nothing was left to write, a dry-run note when `dryRun` is `true`, or a reminder that the outcome arrives as `metadata:writeComplete`. |
+| `dispatched` | `boolean` | `true` when the write was dispatched; `false` on `dryRun`; absent when there was nothing to write. |
+| `dryRun` | `boolean` | `true` when the call ran in `dryRun` mode without queuing a write. |
+| `preflight` | `MetadataWritePreflight` | Zero-hydration cloud preflight summary; present when `dryRun` is `true`. |
+| `preflight.trackCount` | `integer` | Total number of requested track entries inspected. |
+| `preflight.fileCount` | `integer` | Number of distinct physical files resolved from the requested tracks (CUE / multi-subsong tracks sharing one file are counted once). |
+| `preflight.estimatedBytes` | `integer` | Estimated total bytes across distinct physical files that would be hydrated (zero content read). |
+| `preflight.unknown` | `integer` | Number of distinct entries whose cloud state could not be determined from local file attributes (e.g. non-local URI, network share, or missing file). |
+| `preflight.toHydrateTotal` | `integer` | Total number of distinct physical files that would trigger hydration (before truncation). |
+| `preflight.truncated` | `boolean` | `true` when `toHydrate` was truncated to the response cap (`toHydrate.length < toHydrateTotal`). |
+| `preflight.toHydrate` | `MetadataWritePreflightItem[]` | Distinct physical files that would trigger hydration, capped to avoid oversized responses. |
+| `preflight.toHydrate[].path` | `string` | First requested track path that resolves to this physical file. |
+| `preflight.toHydrate[].filePath` | `string` | Resolved local native filesystem path of the physical file. |
+| `preflight.toHydrate[].trackCount` | `integer` | Number of requested tracks in this call that share this physical file. |
+| `preflight.toHydrate[].estimatedBytes` | `integer` | Estimated logical file size in bytes from filesystem metadata (zero content read); omitted when unavailable. |
+| `preflight.toHydrate[].attrs` | `integer` | Raw Win32 file attribute bits that flagged this file as requiring hydration. |
 | `handlePath` | `string` | Path of the handle the write targets, as foobar2000 stores it; present when dispatched. |
 | `subsong` | `integer` | Subsong the write targets; present when dispatched. |
 | `tagsApplied` | `Record<string, any>` | Every tag queued, keyed by its upper-case name: the string, number or non-empty string array given for a write, `null` for a removal (including an empty array). Present when dispatched. |
@@ -396,7 +412,7 @@ await fb2k.invoke('metadata.write', {
 ### metadata.writeBatch
 
 <!-- api-schema:begin metadata.writeBatch -->
-Queue one `metadata.write` per entry and report how many went through. A dispatched write reports its own outcome later as `metadata:writeComplete`, so a file that does not exist still counts here. The batch reserves all files it will write before it queues any item. A lock conflict fails the whole batch with `WRITE_LOCKED` and a `busy` list. Other entry-level failures still return `OPERATION_FAILED` with `successCount`, `failCount` and `errors` while letting the valid entries queue. The response and all completion events for this batch share one `requestId`.
+Queue one `metadata.write` per entry and report how many went through. A dispatched write reports its own outcome later as `metadata:writeComplete`, so a file that does not exist still counts here. The batch reserves all files it will write before it queues any item. A lock conflict fails the whole batch with `WRITE_LOCKED` and a `busy` list. Pass `dryRun: true` to run a zero-hydration cloud preflight without locking or queuing writes; when `dryRun` is `false` and `allowHydration` is `false` (the host default), any online-only cloud placeholder detected during preflight or the pre-dispatch re-check fails the whole batch with `CLOUD_HYDRATION_REQUIRED` and structured `details` before any item is queued. Other entry-level failures still return `OPERATION_FAILED` with `successCount`, `failCount` and `errors` while letting the valid entries queue. The response and all completion events for this batch share one `requestId`.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -404,6 +420,8 @@ Queue one `metadata.write` per entry and report how many went through. A dispatc
 | `items[].path` | `string` | Yes | Track path, as in `metadata.write`. Must not be empty. |
 | `items[].tags` | `any` | No | Tags to change, as in `metadata.write`. An entry whose `tags` is missing or not an object is reported in `errors` as `Missing tags` instead of refusing the call. An invalid array value also fails only this entry before any of its tags are queued; other entries still run. |
 | `items[].cueIndex` | `integer` | No | Subsong index for this entry, as in `metadata.write`. Default: `-1`. |
+| `dryRun` | `boolean` | No | When `true`, inspect target cloud attributes without reading file contents, acquiring locks or queuing any write, and return the preflight summary under `preflight`. Default: `false`. |
+| `allowHydration` | `boolean` | No | Whether to allow writing online-only / offline cloud placeholder files that would trigger hydration. Omitted defaults to `false` on the host (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`). |
 
 **Returns**
 
@@ -415,6 +433,20 @@ Queue one `metadata.write` per entry and report how many went through. A dispatc
 | `errors[].path` | `string` | The entry's path. |
 | `errors[].error` | `string` | Why it failed: `Missing tags`, or the error `metadata.write` gives for that path. |
 | `requestId` | `integer` | Process-wide request ID, shared by all completion events for this batch. |
+| `dryRun` | `boolean` | `true` when the call ran in `dryRun` mode without queuing any write. |
+| `preflight` | `MetadataWritePreflight` | Zero-hydration cloud preflight summary; present when `dryRun` is `true`. |
+| `preflight.trackCount` | `integer` | Total number of requested track entries inspected. |
+| `preflight.fileCount` | `integer` | Number of distinct physical files resolved from the requested tracks (CUE / multi-subsong tracks sharing one file are counted once). |
+| `preflight.estimatedBytes` | `integer` | Estimated total bytes across distinct physical files that would be hydrated (zero content read). |
+| `preflight.unknown` | `integer` | Number of distinct entries whose cloud state could not be determined from local file attributes (e.g. non-local URI, network share, or missing file). |
+| `preflight.toHydrateTotal` | `integer` | Total number of distinct physical files that would trigger hydration (before truncation). |
+| `preflight.truncated` | `boolean` | `true` when `toHydrate` was truncated to the response cap (`toHydrate.length < toHydrateTotal`). |
+| `preflight.toHydrate` | `MetadataWritePreflightItem[]` | Distinct physical files that would trigger hydration, capped to avoid oversized responses. |
+| `preflight.toHydrate[].path` | `string` | First requested track path that resolves to this physical file. |
+| `preflight.toHydrate[].filePath` | `string` | Resolved local native filesystem path of the physical file. |
+| `preflight.toHydrate[].trackCount` | `integer` | Number of requested tracks in this call that share this physical file. |
+| `preflight.toHydrate[].estimatedBytes` | `integer` | Estimated logical file size in bytes from filesystem metadata (zero content read); omitted when unavailable. |
+| `preflight.toHydrate[].attrs` | `integer` | Raw Win32 file attribute bits that flagged this file as requiring hydration. |
 
 `success` is `true` on success. On failure the response is `{ success: false, error, code }`; see [Error codes](../reference/errors.md) for `code`.
 <!-- api-schema:end -->

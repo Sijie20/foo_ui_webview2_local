@@ -692,6 +692,9 @@
     <ClInclude Include="src\api\CloudState.h">
       <Filter>src\api</Filter>
     </ClInclude>
+    <ClInclude Include="src\api\WriteCloudPreflight.h">
+      <Filter>src\api</Filter>
+    </ClInclude>
     <ClInclude Include="src\api\generated\CloudSchema.h">
       <Filter>src\api</Filter>
     </ClInclude>

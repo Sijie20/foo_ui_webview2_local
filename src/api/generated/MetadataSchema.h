@@ -31,6 +31,8 @@ struct ProbeBatchAsyncResult;
 struct ProbeBatchAsyncParams;
 struct CancelProbeResult;
 struct CancelProbeParams;
+struct MetadataWritePreflightItem;
+struct MetadataWritePreflight;
 struct WriteResult;
 struct WriteParams;
 struct MetadataWriteBatchError;
@@ -70,6 +72,8 @@ inline json ToJson(const ProbeBatchAsyncResult& v);
 inline bool FromJson(const json& j, ProbeBatchAsyncParams& out, std::string& error, const std::string& where = {});
 inline json ToJson(const CancelProbeResult& v);
 inline bool FromJson(const json& j, CancelProbeParams& out, std::string& error, const std::string& where = {});
+inline json ToJson(const MetadataWritePreflightItem& v);
+inline json ToJson(const MetadataWritePreflight& v);
 inline json ToJson(const WriteResult& v);
 inline bool FromJson(const json& j, WriteParams& out, std::string& error, const std::string& where = {});
 inline json ToJson(const MetadataWriteBatchError& v);
@@ -368,12 +372,58 @@ inline bool FromJson(const json& j, CancelProbeParams& out, std::string& error, 
         && r.MinLength("operationId", out.operationId, 1);
 }
 
+struct MetadataWritePreflightItem {
+    static constexpr std::array<std::string_view, 5> kFields{{"path", "filePath", "trackCount", "estimatedBytes", "attrs"}};
+
+    std::string path{};
+    std::string filePath{};
+    std::int64_t trackCount{};
+    std::optional<std::int64_t> estimatedBytes{};
+    std::int64_t attrs{};
+};
+
+inline json ToJson(const MetadataWritePreflightItem& v) {
+    json j = json::object();
+    api::results::Put(j, "path", v.path);
+    api::results::Put(j, "filePath", v.filePath);
+    api::results::Put(j, "trackCount", v.trackCount);
+    api::results::Put(j, "estimatedBytes", v.estimatedBytes);
+    api::results::Put(j, "attrs", v.attrs);
+    return j;
+}
+
+struct MetadataWritePreflight {
+    static constexpr std::array<std::string_view, 7> kFields{{"trackCount", "fileCount", "estimatedBytes", "unknown", "toHydrateTotal", "truncated", "toHydrate"}};
+
+    std::int64_t trackCount{};
+    std::int64_t fileCount{};
+    std::int64_t estimatedBytes{};
+    std::int64_t unknown{};
+    std::int64_t toHydrateTotal{};
+    bool truncated{};
+    std::vector<MetadataWritePreflightItem> toHydrate{};
+};
+
+inline json ToJson(const MetadataWritePreflight& v) {
+    json j = json::object();
+    api::results::Put(j, "trackCount", v.trackCount);
+    api::results::Put(j, "fileCount", v.fileCount);
+    api::results::Put(j, "estimatedBytes", v.estimatedBytes);
+    api::results::Put(j, "unknown", v.unknown);
+    api::results::Put(j, "toHydrateTotal", v.toHydrateTotal);
+    api::results::Put(j, "truncated", v.truncated);
+    api::results::Put(j, "toHydrate", v.toHydrate);
+    return j;
+}
+
 struct WriteResult {
-    static constexpr std::array<std::string_view, 9> kFields{{"path", "note", "dispatched", "handlePath", "subsong", "tagsApplied", "tagsSet", "tagsRemoved", "requestId"}};
+    static constexpr std::array<std::string_view, 11> kFields{{"path", "note", "dispatched", "dryRun", "preflight", "handlePath", "subsong", "tagsApplied", "tagsSet", "tagsRemoved", "requestId"}};
 
     std::string path{};
     std::string note{};
     std::optional<bool> dispatched{};
+    std::optional<bool> dryRun{};
+    std::optional<MetadataWritePreflight> preflight{};
     std::optional<std::string> handlePath{};
     std::optional<std::int64_t> subsong{};
     std::optional<std::map<std::string, json>> tagsApplied{};
@@ -387,6 +437,8 @@ inline json ToJson(const WriteResult& v) {
     api::results::Put(j, "path", v.path);
     api::results::Put(j, "note", v.note);
     api::results::Put(j, "dispatched", v.dispatched);
+    api::results::Put(j, "dryRun", v.dryRun);
+    api::results::Put(j, "preflight", v.preflight);
     api::results::Put(j, "handlePath", v.handlePath);
     api::results::Put(j, "subsong", v.subsong);
     api::results::Put(j, "tagsApplied", v.tagsApplied);
@@ -404,16 +456,20 @@ struct WriteParams {
     std::string path{};
     std::map<std::string, json> tags{};
     std::int64_t cueIndex = -1;
+    bool dryRun = false;
+    std::optional<bool> allowHydration{};
 };
 
 inline bool FromJson(const json& j, WriteParams& out, std::string& error, const std::string& where) {
     api::params::Reader r(j, error, where);
     return r.IsObject()
-        && r.OnlyKeys({"path", "tags", "cueIndex"})
+        && r.OnlyKeys({"path", "tags", "cueIndex", "dryRun", "allowHydration"})
         && r.Required("path", out.path)
         && r.MinLength("path", out.path, 1)
         && r.Required("tags", out.tags)
-        && r.Optional("cueIndex", out.cueIndex);
+        && r.Optional("cueIndex", out.cueIndex)
+        && r.Optional("dryRun", out.dryRun)
+        && r.Optional("allowHydration", out.allowHydration);
 }
 
 struct MetadataWriteBatchError {
@@ -431,12 +487,14 @@ inline json ToJson(const MetadataWriteBatchError& v) {
 }
 
 struct WriteBatchResult {
-    static constexpr std::array<std::string_view, 4> kFields{{"successCount", "failCount", "errors", "requestId"}};
+    static constexpr std::array<std::string_view, 6> kFields{{"successCount", "failCount", "errors", "requestId", "dryRun", "preflight"}};
 
     std::int64_t successCount{};
     std::int64_t failCount{};
     std::vector<MetadataWriteBatchError> errors{};
     std::int64_t requestId{};
+    std::optional<bool> dryRun{};
+    std::optional<MetadataWritePreflight> preflight{};
 };
 
 inline json ToJson(const WriteBatchResult& v) {
@@ -445,6 +503,8 @@ inline json ToJson(const WriteBatchResult& v) {
     api::results::Put(j, "failCount", v.failCount);
     api::results::Put(j, "errors", v.errors);
     api::results::Put(j, "requestId", v.requestId);
+    api::results::Put(j, "dryRun", v.dryRun);
+    api::results::Put(j, "preflight", v.preflight);
     return j;
 }
 
@@ -470,13 +530,17 @@ struct WriteBatchParams {
     using Result = WriteBatchResult;
 
     std::vector<MetadataWriteBatchItem> items{};
+    bool dryRun = false;
+    std::optional<bool> allowHydration{};
 };
 
 inline bool FromJson(const json& j, WriteBatchParams& out, std::string& error, const std::string& where) {
     api::params::Reader r(j, error, where);
     return r.IsObject()
-        && r.OnlyKeys({"items"})
-        && r.Required("items", out.items);
+        && r.OnlyKeys({"items", "dryRun", "allowHydration"})
+        && r.Required("items", out.items)
+        && r.Optional("dryRun", out.dryRun)
+        && r.Optional("allowHydration", out.allowHydration);
 }
 
 struct WriteStatusResult {
