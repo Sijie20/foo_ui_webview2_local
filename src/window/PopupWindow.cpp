@@ -891,6 +891,16 @@ LRESULT PopupWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 window_behavior_trace::Com(hwnd_, "controller.NotifyParentWindowPositionChanged");
                 webView_->GetController()->NotifyParentWindowPositionChanged();
             }
+            if (webView_ && webView_->IsReady() &&
+                !isMinimized_ && !IsIconic(hwnd_) && IsWindowVisible(hwnd_) &&
+                !startupRevealPending_) {
+                const bool showingWindow = windowPos && ((windowPos->flags & SWP_SHOWWINDOW) != 0);
+                if (showingWindow || webView_->HasDirtyBounds()) {
+                    webView_->SyncBoundsFromParent(
+                        true,
+                        showingWindow ? "popup-windowposchanged-show" : "popup-windowposchanged-dirty");
+                }
+            }
             break;
         }
             
@@ -939,6 +949,9 @@ LRESULT PopupWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
 
             if (wParam == SIZE_MINIMIZED) {
+                if (webView_) {
+                    webView_->MarkBoundsDirty();
+                }
                 // 不手动隐藏 WebView — WebView2 运行时自动处理
                 return 0;
             }
@@ -1766,7 +1779,8 @@ void PopupWindow::OnSize(int /*width*/, int /*height*/) {
     if (!webView_ || !webView_->IsReady())
         return;
 
-    if (isMinimized_) {
+    if (isMinimized_ || IsIconic(hwnd_)) {
+        webView_->MarkBoundsDirty();
         // 不手动隐藏 WebView — WebView2 运行时自动处理
         return;
     }
@@ -2301,7 +2315,11 @@ void PopupWindow::LogSurfaceDiagnostics(const char* phase) const {
 }
 
 bool PopupWindow::EnsureSurfaceConvergedAfterNativeFrame(const char* reason) {
-    if (!hwnd_ || !IsWindow(hwnd_) || !webView_ || !webView_->IsReady() || isMinimized_) {
+    if (!hwnd_ || !IsWindow(hwnd_) || !webView_ || !webView_->IsReady() ||
+        isMinimized_ || IsIconic(hwnd_)) {
+        if (webView_) {
+            webView_->MarkBoundsDirty();
+        }
         return false;
     }
 
@@ -2329,9 +2347,18 @@ bool PopupWindow::EnsureSurfaceConvergedAfterNativeFrame(const char* reason) {
         << " match=" << WindowChromeTrace::BoolText(boundsMatch)
         << " windowId=" << GetWindowId().c_str();
 
-    RECT nudged = clientRect;
-    nudged.right = (nudged.right > 0) ? nudged.right - 1 : 0;
-    webView_->Resize(nudged);
+    const webview_bounds_policy::BoundsRect targetRect{
+        clientRect.left, clientRect.top, clientRect.right, clientRect.bottom
+    };
+    if (!webview_bounds_policy::IsValidBounds(targetRect)) {
+        webView_->MarkBoundsDirty();
+        return false;
+    }
+    if (webview_bounds_policy::CanNudgeBounds(targetRect)) {
+        RECT nudged = clientRect;
+        nudged.right -= 1;
+        webView_->Resize(nudged);
+    }
     webView_->Resize(clientRect);
 
     LogSurfaceDiagnostics((std::string("SurfaceConverge.done/") + reason).c_str());

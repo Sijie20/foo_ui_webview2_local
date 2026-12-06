@@ -183,6 +183,7 @@ void WebViewHost::CreateControllerWithEnvironment(ICoreWebView2Environment* env,
                     
                     // Setup cursor handling
                     SetupCursorHandling();
+                    boundsTracker_.Reset();
                     
                     SetupWebView();
                     SetupSettings();
@@ -237,6 +238,7 @@ void WebViewHost::CreateControllerWithEnvironment(ICoreWebView2Environment* env,
                         artworkLifecycle_.HostGeneration());
                 }
 
+                boundsTracker_.Reset();
                 SetupWebView();
                 SetupSettings();
                 ApplyDefaultZoomPreference();

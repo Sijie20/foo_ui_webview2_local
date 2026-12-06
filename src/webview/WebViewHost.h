@@ -4,6 +4,7 @@
 #include "webview/ArtworkRequestInstrumentation.h"
 #include "webview/ArtworkRequestLifecycle.h"
 #include "webview/ArtworkWorkerQueue.h"
+#include "webview/WebViewBoundsPolicy.h"
 #include <dcomp.h>
 #include <atomic>
 
@@ -128,17 +129,25 @@ public:
     // 窗口控制
     // ============================================
     
-    // 调整大小
+    // 调整大小（最小化或 0/极小矩形会被跳过并标记 dirty，防止视口塌陷成 0/2×2）
     void Resize(int width, int height);
     void Resize(const RECT& bounds);
+
+    // 按父窗口当前客户区同步 bounds；父窗口最小化或客户区为 0/极小时跳过并标记 dirty。
+    // force=true、当前 dirty、或 controller 实际 bounds 与客户区不一致时强制重下一次。
+    // 返回 true 表示当前 controller bounds 已与有效客户区一致。
+    bool SyncBoundsFromParent(bool force = false, const char* reason = "sync");
+    void MarkBoundsDirty() noexcept { boundsTracker_.MarkDirty(); }
+    bool HasDirtyBounds() const noexcept { return boundsTracker_.IsDirty(); }
     
     // 显示/隐藏。返回底层 Controller 是否确认目标 IsVisible 状态。
     // visible=true 时按 WebView2 官方恢复顺序先 Resume() 再
-    // put_IsVisible(TRUE)，避免会话解锁期间的低频恢复竞态。
+    // put_IsVisible(TRUE)，并强制按父窗口客户区重下 bounds。
     bool SetVisible(bool visible);
     
-    // Bounds-based 可见性控制（DUI 模式专用）
-    // 不使用 put_IsVisible()，改用 put_Bounds({0,0,0,0}) 隐藏
+    // Bounds-based 可见性控制（DUI 编辑态 / 池化菜单浮层专用）
+    // 不使用 put_IsVisible()，非最小化时可显式以 put_Bounds({0,0,0,0}) 隐藏并标记 dirty；
+    // 父窗口最小化时禁止写入 0×0，仅标记 dirty。
     void SetBoundsVisible(bool visible);
 
     // 内存占用目标等级（最小化时主动 trim Chromium 可回收内存）
@@ -505,4 +514,9 @@ private:
         ICoreWebView2Environment* env,
         InitCallback callback,
         bool useCompositionController);
+
+    bool IsParentMinimized() const noexcept;
+    bool ApplyBoundsInternal(const RECT& bounds, const char* reason, bool logLifecycle);
+    void ApplyCollapsedBounds(const char* reason);
+    webview_bounds_policy::BoundsTracker boundsTracker_;
 };

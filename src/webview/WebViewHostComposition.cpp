@@ -53,20 +53,40 @@ HRESULT WebViewHost::SetOpaqueBackgroundColor(COLORREF color) {
 }
 
 void WebViewHost::RefreshForDwmEffect() {
-    if (!controller_ || !parentHwnd_) return;
-    
-    // 方法 1: 触发 WebView 边界重设来刷新合成器
-    RECT bounds;
-    if (SUCCEEDED(controller_->get_Bounds(&bounds))) {
-        // 微调边界强制刷新
+    if (!controller_ || !parentHwnd_ || !IsWindow(parentHwnd_)) return;
+
+    if (IsParentMinimized()) {
+        boundsTracker_.MarkDirty();
+        return;
+    }
+
+    // 方法 1: 以父窗口当前有效客户区为权威目标触发 WebView 边界重设来刷新合成器；
+    // 禁止读取已塌陷的 get_Bounds() 并对 0×0 做 right-1 写出负边界。
+    RECT bounds{};
+    if (!GetClientRect(parentHwnd_, &bounds)) {
+        boundsTracker_.MarkDirty();
+        return;
+    }
+    const webview_bounds_policy::BoundsRect targetRect{
+        bounds.left, bounds.top, bounds.right, bounds.bottom
+    };
+    if (!webview_bounds_policy::IsValidBounds(targetRect)) {
+        boundsTracker_.MarkDirty();
+        return;
+    }
+
+    if (webview_bounds_policy::CanNudgeBounds(targetRect)) {
         RECT adjustedBounds = bounds;
         adjustedBounds.right -= 1;
         window_behavior_trace::Com(parentHwnd_, "controller.put_Bounds", adjustedBounds);
         controller_->put_Bounds(adjustedBounds);
-        
-        // 立即恢复
-        window_behavior_trace::Com(parentHwnd_, "controller.put_Bounds", bounds);
-        controller_->put_Bounds(bounds);
+    }
+
+    window_behavior_trace::Com(parentHwnd_, "controller.put_Bounds", bounds);
+    if (SUCCEEDED(controller_->put_Bounds(bounds))) {
+        boundsTracker_.RecordApplied(targetRect);
+    } else {
+        boundsTracker_.MarkDirty();
     }
 
     // RefreshForDwmEffect 与 Resize 一样会经过 put_Bounds，
@@ -85,10 +105,10 @@ void WebViewHost::RefreshForDwmEffect() {
     // 方法 1.5: 强制 DComp visual tree 标记为 dirty 再 Commit，
     // 仅 Commit 无 pending changes 时是 no-op，DComp compositor 不会触发重新合成。
     // SetClip 即使值相同也会标记 visual 为 dirty，触发完整重新合成以拾取 DWM backdrop。
-    if (dcompRootVisual_ && SUCCEEDED(controller_->get_Bounds(&bounds))) {
+    if (dcompRootVisual_) {
         D2D1_RECT_F clipRect = {
-            (float)bounds.left, (float)bounds.top,
-            (float)bounds.right, (float)bounds.bottom
+            static_cast<float>(bounds.left), static_cast<float>(bounds.top),
+            static_cast<float>(bounds.right), static_cast<float>(bounds.bottom)
         };
         window_behavior_trace::Com(parentHwnd_, "dcomp.SetClip", bounds);
         dcompRootVisual_->SetClip(clipRect);

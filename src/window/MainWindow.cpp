@@ -668,6 +668,19 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 webView_->GetController()->NotifyParentWindowPositionChanged();
             }
 
+            // 窗口由隐藏转为可见（SWP_SHOWWINDOW）或此前在隐藏/最小化期间标记了
+            // bounds dirty 时，即使没有新的 WM_SIZE 也必须立即按客户区重下 bounds。
+            if (webView_ && webView_->IsReady() &&
+                !isMinimized_ && !IsIconic(hwnd_) && IsWindowVisible(hwnd_) &&
+                !startupSurfaceAuthorityPending_) {
+                const bool showingWindow = windowPos && ((windowPos->flags & SWP_SHOWWINDOW) != 0);
+                if (showingWindow || webView_->HasDirtyBounds()) {
+                    webView_->SyncBoundsFromParent(
+                        true,
+                        showingWindow ? "wm-windowposchanged-show" : "wm-windowposchanged-dirty");
+                }
+            }
+
             // -- 期望置顶状态守护 --
             // 任何 z-order 路径（现有或未来新增）若让主窗口的 WS_EX_TOPMOST 偏离期望
             // ——升段 = 被相对插入隐式授予置顶（意外覆盖全桌面），
@@ -899,6 +912,9 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
 
             if (wParam == SIZE_MINIMIZED) {
+                if (webView_) {
+                    webView_->MarkBoundsDirty();
+                }
                 BroadcastWindowStateChangedIfNeeded();
                 // 最小化统一走 background_suspend_policy 投影（不再直调
                 // SetVisible(false)+SetMemoryUsageLow(true)）。投影决定：
@@ -996,6 +1012,11 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 SetBgSuspend(kBgSuspendCovered, false, "app-activated");
                 KillTimer(hwnd_, COVER_POLL_TIMER_ID);
                 KillTimer(hwnd_, COVER_REEVAL_TIMER_ID);
+                if (webView_ && webView_->IsReady() &&
+                    !isMinimized_ && !IsIconic(hwnd_) && IsWindowVisible(hwnd_) &&
+                    !startupSurfaceAuthorityPending_) {
+                    webView_->SyncBoundsFromParent(false, "wm-activateapp");
+                }
             } else {
                 ScheduleCoverReevaluation();
             }
@@ -1370,13 +1391,14 @@ void MainWindow::OnSize(int width, int height) {
     if (!webView_ || !webView_->IsReady())
         return;
 
-    RECT clientRect{};
-    GetClientRect(hwnd_, &clientRect);
-
-    if (isMinimized_) {
+    if (isMinimized_ || IsIconic(hwnd_)) {
+        webView_->MarkBoundsDirty();
         // 不手动隐藏 WebView — WebView2 运行时自动处理
         return;
     }
+
+    RECT clientRect{};
+    GetClientRect(hwnd_, &clientRect);
 
     if (startupSurfaceAuthorityPending_) {
         pendingStartupSurfaceBounds_ = clientRect;
@@ -1803,7 +1825,11 @@ bool MainWindow::RefreshStartupRevealSurface() {
 }
 
 bool MainWindow::EnsureSurfaceConvergedAfterNativeFrame(const char* reason) {
-    if (!hwnd_ || !IsWindow(hwnd_) || !webView_ || !webView_->IsReady() || isMinimized_) {
+    if (!hwnd_ || !IsWindow(hwnd_) || !webView_ || !webView_->IsReady() ||
+        isMinimized_ || IsIconic(hwnd_)) {
+        if (webView_) {
+            webView_->MarkBoundsDirty();
+        }
         return false;
     }
 
@@ -1834,12 +1860,21 @@ bool MainWindow::EnsureSurfaceConvergedAfterNativeFrame(const char* reason) {
             << " match=" << WindowChromeTrace::BoolText(boundsMatch);
     }
 
-    // bounded nudge: right-1 ? finalRect
+    // bounded nudge: right-1 -> finalRect
     // 即使 bounds 相同，也需通过尺寸抖动迫使 DComp surface 重新合成；
-    // 若 bounds 不同，则同时完成收敛。
-    RECT nudged = clientRect;
-    nudged.right = (nudged.right > 0) ? nudged.right - 1 : 0;
-    webView_->Resize(nudged);
+    // 若 bounds 不同，则同时完成收敛。客户区为空/极小时跳过并标记 dirty。
+    const webview_bounds_policy::BoundsRect targetRect{
+        clientRect.left, clientRect.top, clientRect.right, clientRect.bottom
+    };
+    if (!webview_bounds_policy::IsValidBounds(targetRect)) {
+        webView_->MarkBoundsDirty();
+        return false;
+    }
+    if (webview_bounds_policy::CanNudgeBounds(targetRect)) {
+        RECT nudged = clientRect;
+        nudged.right -= 1;
+        webView_->Resize(nudged);
+    }
     webView_->Resize(clientRect);
 
     LogSurfaceDiagnostics((std::string("SurfaceConverge.done/") + reason).c_str());
@@ -1980,7 +2015,7 @@ void MainWindow::TryCommitStartupReveal() {
     // bounds 也必须是真实 transition（从 zero 到 final）。
     if (canRefreshSurface) {
         webView_->SetVisible(false);
-        webView_->Resize(RECT{0, 0, 0, 0});
+        webView_->MarkBoundsDirty();
     }
 
     int showCmd = savedShowCmd_;

@@ -13,11 +13,9 @@
 using namespace Microsoft::WRL;
 
 void WebViewHost::SetupWebView() {
-    // 设置边界 - 填满父窗口
-    RECT bounds;
-    GetClientRect(parentHwnd_, &bounds);
-    window_behavior_trace::Com(parentHwnd_, "controller.put_Bounds", bounds);
-    controller_->put_Bounds(bounds);
+    // 设置初始边界：若父窗口创建期处于最小化或客户区为空，跳过 0×0 并标记 dirty，
+    // 待恢复/显示时由 SyncBoundsFromParent 强制补齐。
+    SyncBoundsFromParent(/*force=*/true, "setup");
     
     // ============================================
     // 设置透明背景以支持 DWM 效果穿透
