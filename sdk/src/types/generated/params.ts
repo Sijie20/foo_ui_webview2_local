@@ -2867,7 +2867,7 @@ export interface MetadataRemoveTagParams {
 
 /**
  * Parameters for `metadata.write`.
- * Queue a tag write to one track and return at once. foobar2000 writes the file in the background and reports the outcome as `metadata:writeComplete`, broadcast to every window. A request that leaves nothing to write succeeds without dispatching. A WAV file that would hold non-ASCII tag text after the write is refused with `NOT_SUPPORTED` (`details.reason` is `wavInfoNonAscii`) and left untouched, because foobar2000 stores WAV tag text as ASCII in the RIFF INFO chunk and turns every other character into `?`. A conflicting file lock fails with `WRITE_LOCKED` and a `holder`.
+ * Queue a tag write to one track and return at once. foobar2000 writes the file in the background and reports the outcome as `metadata:writeComplete`, broadcast to every window. A request that leaves nothing to write succeeds without dispatching. A WAV file that would hold non-ASCII tag text after the write is refused with `NOT_SUPPORTED` (`details.reason` is `wavInfoNonAscii`) and left untouched, because foobar2000 stores WAV tag text as ASCII in the RIFF INFO chunk and turns every other character into `?`. A conflicting file lock fails with `WRITE_LOCKED` and a `holder`. Pass `dryRun: true` to run a zero-hydration cloud preflight without writing; when `dryRun` is `false` and `allowHydration` is `false` (the host default), an online-only cloud placeholder is refused with `CLOUD_HYDRATION_REQUIRED` and structured `details`.
  */
 export interface MetadataWriteParams {
     /** Track path; a `|subsong:N` suffix or a trailing `#N` selects a subsong. */
@@ -2879,15 +2879,29 @@ export interface MetadataWriteParams {
      * @default -1
      */
     cueIndex?: number;
+    /**
+     * When `true`, inspect target cloud attributes without reading file contents, acquiring locks or queuing any write, and return the preflight summary under `preflight`.
+     * @default false
+     */
+    dryRun?: boolean;
+    /** Whether to allow writing online-only / offline cloud placeholder files that would trigger hydration. Omitted defaults to `false` on the host (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`). */
+    allowHydration?: boolean;
 }
 
 /**
  * Parameters for `metadata.writeBatch`.
- * Queue one `metadata.write` per entry and report how many went through. A dispatched write reports its own outcome later as `metadata:writeComplete`, so a file that does not exist still counts here. The batch reserves all files it will write before it queues any item. A lock conflict fails the whole batch with `WRITE_LOCKED` and a `busy` list. Other entry-level failures still return `OPERATION_FAILED` with `successCount`, `failCount` and `errors` while letting the valid entries queue. The response and all completion events for this batch share one `requestId`.
+ * Queue one `metadata.write` per entry and report how many went through. A dispatched write reports its own outcome later as `metadata:writeComplete`, so a file that does not exist still counts here. The batch reserves all files it will write before it queues any item. A lock conflict fails the whole batch with `WRITE_LOCKED` and a `busy` list. Pass `dryRun: true` to run a zero-hydration cloud preflight without locking or queuing writes; when `dryRun` is `false` and `allowHydration` is `false` (the host default), any online-only cloud placeholder detected during preflight or the pre-dispatch re-check fails the whole batch with `CLOUD_HYDRATION_REQUIRED` and structured `details` before any item is queued. Other entry-level failures still return `OPERATION_FAILED` with `successCount`, `failCount` and `errors` while letting the valid entries queue. The response and all completion events for this batch share one `requestId`.
  */
 export interface MetadataWriteBatchParams {
     /** Writes to queue, one per entry, in this order. An entry that is not an object, holds a member other than `path`, `tags` and `cueIndex`, or has no string `path` fails the call with `INVALID_PARAMS`. Every path is checked before anything starts; one refused path, an empty string included, fails the whole call with `PERMISSION_DENIED`. An empty list is an empty success. */
     items: MetadataWriteBatchItem[];
+    /**
+     * When `true`, inspect target cloud attributes without reading file contents, acquiring locks or queuing any write, and return the preflight summary under `preflight`.
+     * @default false
+     */
+    dryRun?: boolean;
+    /** Whether to allow writing online-only / offline cloud placeholder files that would trigger hydration. Omitted defaults to `false` on the host (MCP applies profile-based defaults: `false` in `user`, `true` in `dev`). */
+    allowHydration?: boolean;
 }
 
 /**

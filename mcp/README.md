@@ -332,8 +332,8 @@ Change track files: write tags to one file or many (a `null` value removes a tag
 
 | Action | Params | Description |
 |--------|--------|-------------|
-| `metadata.write` | `path`, `tags`, `cueIndex?` | Queue a tag write to one track and return at once. |
-| `metadata.writeBatch` | `items` | Queue one `metadata.write` per entry and report how many went through. |
+| `metadata.write` | `path`, `tags`, `cueIndex?`, `dryRun?`, `allowHydration?` | Queue a tag write to one track and return at once. |
+| `metadata.writeBatch` | `items`, `dryRun?`, `allowHydration?` | Queue one `metadata.write` per entry and report how many went through. |
 | `rating.set` | `path?`, `rating`, `cueIndex?` | Set a track's rating through foo_playcount's context menu, or write the file's `RATING` tag when that menu is not available. |
 | `metadata.embedArtwork` | `path`, `imageData`, `type?`, `target?`, `filename?` | Write a picture into a track's tags, into an image file next to it, or both. |
 | `metadata.removeEmbeddedArt` | `path`, `type?`, `removeAll?` | Remove embedded pictures from a file: one type, or every picture when `type` is omitted or `removeAll` is set. |
@@ -351,9 +351,10 @@ These work on the WebView2 page through CDP rather than through a bridge method.
 ### Guarded metadata writes
 
 In both `user` and `dev` profiles, `metadata.write` and `metadata.writeBatch` run a deterministic write guard:
-1. Check `metadata.writeLocks` first and return a structured `WRITE_LOCKED` error without dispatching if any target file is locked.
-2. Dispatch the write and poll `metadata.writeStatus` every 200 ms up to an 8000 ms budget.
-3. Return a synthesized receipt carrying `writeStatus` once a terminal phase (`applied`, `rejected`, or `cancelled`) is reached, or return `{ requestId, writeStatus: { phase: "pending", ... } }` on timeout without re-dispatching.
+1. Inject the profile default for `allowHydration` when omitted (`user` -> `false`, `dev` -> `true`; an explicit argument always wins). When `dryRun: true`, forward straight to the host for zero-hydration cloud preflight without lock checks or status polling.
+2. Check `metadata.writeLocks` first and return a structured `WRITE_LOCKED` error without dispatching if any target file is locked.
+3. Dispatch the write (the host enforces a zero-hydration cloud gate and refuses online-only placeholders with `CLOUD_HYDRATION_REQUIRED` when `allowHydration` is `false`) and poll `metadata.writeStatus` every 200 ms up to an 8000 ms budget.
+4. Return a synthesized receipt carrying `writeStatus` once a terminal phase (`applied`, `rejected`, or `cancelled`) is reached, or return `{ requestId, writeStatus: { phase: "pending", ... } }` on timeout without re-dispatching.
 
 ### Limits
 

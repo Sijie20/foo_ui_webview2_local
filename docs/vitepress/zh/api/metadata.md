@@ -246,21 +246,37 @@ const { cancelled } = res;
 写入元数据标签到文件。使用 `metadb_io_v2::update_info_async` 异步写入。标签键名自动转为大写。
 
 <!-- api-schema:begin metadata.write -->
-将针对单个曲目的标签写入请求加入后台队列并立即返回；foobar2000 宿主在后台线程执行物理文件写入，并在操作完成后向所有窗口广播 `metadata:writeComplete` 事件；无有效待写标签时直接返回成功且不派发；目标为 WAV 且写入后标签含非 ASCII 文本时以 `NOT_SUPPORTED` 拒绝（`details.reason` 为 `wavInfoNonAscii`），因为 WAV 的 RIFF INFO 块里只存 ASCII，其余字符会变成 `?`。文件锁冲突时返回 `WRITE_LOCKED` 和 `holder`
+将针对单个曲目的标签写入请求加入后台队列并立即返回；foobar2000 宿主在后台线程执行物理文件写入，并在操作完成后向所有窗口广播 `metadata:writeComplete` 事件；无有效待写标签时直接返回成功且不派发；目标为 WAV 且写入后标签含非 ASCII 文本时以 `NOT_SUPPORTED` 拒绝（`details.reason` 为 `wavInfoNonAscii`），因为 WAV 的 RIFF INFO 块里只存 ASCII，其余字符会变成 `?`。文件锁冲突时返回 `WRITE_LOCKED` 和 `holder`。传入 `dryRun: true` 仅执行零水合云状态预检而不写入；当 `dryRun` 为 `false` 且 `allowHydration` 为 `false`（宿主默认）时，云端占位文件会被以 `CLOUD_HYDRATION_REQUIRED` 及结构化 `details` 拒绝
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `path` | `string` | 是 | 目标曲目路径；支持 `\|subsong:N` 后缀或尾部 `#N` 指定子曲目不能为空。 |
 | `tags` | `Record<string, any>` | 是 | 待写入或修改的标签字典（键名不区分大小写自动转为大写）；传入 `null`、空字符串或空数组表示删除该标签；非空字符串数组全量替换该标签的所有取值并保留原序与空白（不按逗号或分号拆分）；数组元素必须为非空且不含 NUL 字符的字符串；标量数字转为十进制文本；布尔值与对象自动忽略；最终写入效果以完成事件为准 |
 | `cueIndex` | `integer` | 否 | 显式指定的子曲目序号（优先级高于 `path` 中的后缀）；传入负数时忽略默认 `-1`。 |
+| `dryRun` | `boolean` | 否 | 为 `true` 时仅按文件属性执行零水合写前预检，不读文件内容、不加锁、不派发写入，并在 `preflight` 返回汇总默认 `false`。 |
+| `allowHydration` | `boolean` | 否 | 是否允许写入需要水合的云端占位/脱机文件；宿主侧省略时默认 `false`（MCP 侧按 profile 注入默认值：`user` 为 `false`，`dev` 为 `true`） |
 
 **返回值**
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `path` | `string` | 请求传入的原样路径 |
-| `note` | `string` | 状态提示说明（无待写内容时返回 `No tags to update`，否则提示通过 `metadata:writeComplete` 广播最终结果） |
-| `dispatched` | `boolean` | 写入请求是否已成功派发至后台线程；无待写内容时缺省 |
+| `note` | `string` | 状态提示说明（无待写内容时为 `No tags to update`，`dryRun` 时为预检提示，否则提示通过 `metadata:writeComplete` 广播最终结果） |
+| `dispatched` | `boolean` | 写入请求是否已成功派发至后台线程；`dryRun` 时为 `false`，无待写内容时缺省 |
+| `dryRun` | `boolean` | 仅执行 `dryRun` 写前预检而未派发写入时为 `true` |
+| `preflight` | `MetadataWritePreflight` | 零水合写前云状态预检汇总；仅在 `dryRun` 为 `true` 时返回 |
+| `preflight.trackCount` | `integer` | 本次检查的请求曲目总条数 |
+| `preflight.fileCount` | `integer` | 去重后的物理文件数（CUE/整轨多曲共享同一文件只计一次） |
+| `preflight.estimatedBytes` | `integer` | 将被水合的去重物理文件总字节数估算（零内容读） |
+| `preflight.unknown` | `integer` | 无法仅凭本地文件属性判定云状态的去重条目数（如非本地 URI、网络共享或文件不存在） |
+| `preflight.toHydrateTotal` | `integer` | 将被水合的去重物理文件总数（截断前） |
+| `preflight.truncated` | `boolean` | `toHydrate` 清单因超过上限被截断时为 `true` |
+| `preflight.toHydrate` | `MetadataWritePreflightItem[]` | 将被水合的去重物理文件清单（已按上限截断，避免大库回执爆量） |
+| `preflight.toHydrate[].path` | `string` | 指向该物理文件的首个请求曲目路径 |
+| `preflight.toHydrate[].filePath` | `string` | 解析后的本地原生物理文件路径 |
+| `preflight.toHydrate[].trackCount` | `integer` | 本次调用中共享该物理文件的曲目条数 |
+| `preflight.toHydrate[].estimatedBytes` | `integer` | 仅凭文件系统元数据估算的逻辑文件字节数（零内容读）；不可得时省略 |
+| `preflight.toHydrate[].attrs` | `integer` | 触发水合判定的原始 Win32 文件属性位 |
 | `handlePath` | `string` | 写入操作所针对的曲目句柄存储路径；派发时返回 |
 | `subsong` | `integer` | 写入操作所针对的目标子曲目序号；派发时返回 |
 | `tagsApplied` | `Record<string, any>` | 排入写入队列的全部标签字典（键名为大写标签名，值为字符串、数字或字符串数组，删除项记为 `null`）；派发时返回 |
@@ -334,7 +350,7 @@ await fb2k.invoke('metadata.removeTag', {
 批量写入多个文件的元数据。逐个调用 `metadata.write`。
 
 <!-- api-schema:begin metadata.writeBatch -->
-批量排入标签写入并报告入队数量；已派发的单项独立广播 `metadata:writeComplete`（不存在的文件也可入队）。批次先占用所有待写文件的锁，任一锁冲突则整批以 `WRITE_LOCKED` 失败并返回 `busy`。其余逐项错误仍以 `OPERATION_FAILED` 返回 `successCount`、`failCount` 和 `errors`，合法项照常入队。回执与本批所有完成事件共用同一个 `requestId`
+批量排入标签写入并报告入队数量；已派发的单项独立广播 `metadata:writeComplete`（不存在的文件也可入队）。批次先占用所有待写文件的锁，任一锁冲突则整批以 `WRITE_LOCKED` 失败并返回 `busy`。传入 `dryRun: true` 仅执行零水合云状态预检而不加锁、不派发；当 `dryRun` 为 `false` 且 `allowHydration` 为 `false`（宿主默认）时，预检或派发前复检命中任一云端占位文件均在派发前整批以 `CLOUD_HYDRATION_REQUIRED` 及结构化 `details` 拒绝（不发生部分写入）。其余逐项错误仍以 `OPERATION_FAILED` 返回 `successCount`、`failCount` 和 `errors`，合法项照常入队。回执与本批所有完成事件共用同一个 `requestId`
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -342,6 +358,8 @@ await fb2k.invoke('metadata.removeTag', {
 | `items[].path` | `string` | 是 | 目标曲目路径不能为空。 |
 | `items[].tags` | `any` | 否 | 待写入或修改的标签字典；缺失或非对象时在 `errors` 中报告 `Missing tags` 而不拒绝整批任务 |
 | `items[].cueIndex` | `integer` | 否 | 显式指定的子曲目序号；负数忽略默认 `-1`。 |
+| `dryRun` | `boolean` | 否 | 为 `true` 时仅按文件属性执行零水合写前预检，不读文件内容、不加锁、不派发写入，并在 `preflight` 返回汇总默认 `false`。 |
+| `allowHydration` | `boolean` | 否 | 是否允许写入需要水合的云端占位/脱机文件；宿主侧省略时默认 `false`（MCP 侧按 profile 注入默认值：`user` 为 `false`，`dev` 为 `true`） |
 
 **返回值**
 
@@ -353,6 +371,20 @@ await fb2k.invoke('metadata.removeTag', {
 | `errors[].path` | `string` | 失败条目的曲目路径 |
 | `errors[].error` | `string` | 失败原因说明 |
 | `requestId` | `integer` | 进程内的请求编号，本批次的所有完成事件共用 |
+| `dryRun` | `boolean` | 仅执行 `dryRun` 写前预检而未派发任何写入时为 `true` |
+| `preflight` | `MetadataWritePreflight` | 零水合写前云状态预检汇总；仅在 `dryRun` 为 `true` 时返回 |
+| `preflight.trackCount` | `integer` | 本次检查的请求曲目总条数 |
+| `preflight.fileCount` | `integer` | 去重后的物理文件数（CUE/整轨多曲共享同一文件只计一次） |
+| `preflight.estimatedBytes` | `integer` | 将被水合的去重物理文件总字节数估算（零内容读） |
+| `preflight.unknown` | `integer` | 无法仅凭本地文件属性判定云状态的去重条目数（如非本地 URI、网络共享或文件不存在） |
+| `preflight.toHydrateTotal` | `integer` | 将被水合的去重物理文件总数（截断前） |
+| `preflight.truncated` | `boolean` | `toHydrate` 清单因超过上限被截断时为 `true` |
+| `preflight.toHydrate` | `MetadataWritePreflightItem[]` | 将被水合的去重物理文件清单（已按上限截断，避免大库回执爆量） |
+| `preflight.toHydrate[].path` | `string` | 指向该物理文件的首个请求曲目路径 |
+| `preflight.toHydrate[].filePath` | `string` | 解析后的本地原生物理文件路径 |
+| `preflight.toHydrate[].trackCount` | `integer` | 本次调用中共享该物理文件的曲目条数 |
+| `preflight.toHydrate[].estimatedBytes` | `integer` | 仅凭文件系统元数据估算的逻辑文件字节数（零内容读）；不可得时省略 |
+| `preflight.toHydrate[].attrs` | `integer` | 触发水合判定的原始 Win32 文件属性位 |
 
 成功时 `success` 为 `true`；失败时返回 `{ success: false, error, code }`，`code` 见[错误码](../reference/errors.md)。
 <!-- api-schema:end -->

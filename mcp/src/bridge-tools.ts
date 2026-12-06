@@ -125,6 +125,8 @@ function pruneDescriptionActionLines(description: string, removed: ReadonlySet<s
 
 /** Execution limits and write-guard overrides for bridge action handlers. */
 export interface ActionToolHandlerOptions extends ResultLimits {
+    /** Tool exposure profile; used by guarded writes to inject `allowHydration` defaults (`"user"` -> `false`, `"dev"` -> `true`). */
+    profile?: ToolProfile;
     /** Optional overrides for guarded metadata write polling and clock behavior. */
     writeGuard?: WriteGuardOptions;
 }
@@ -133,8 +135,6 @@ export interface ActionToolHandlerOptions extends ResultLimits {
 export interface BridgeToolOptions extends ActionToolHandlerOptions {
     /** When true, registers only tools whose actions do not modify state (`readOnlyHint: true`). */
     readOnly?: boolean;
-    /** Tool exposure profile; defaults to `"dev"` when omitted on direct calls (the CLI entry point defaults to `"user"`). */
-    profile?: ToolProfile;
     /** Rate limiter applied to tool executions; omitted if calls are unthrottled. */
     limiter?: CallRateLimiter;
 }
@@ -165,7 +165,8 @@ export function registerBridgeTools(
     tools: readonly ToolDefinition[],
     options: BridgeToolOptions = {}
 ): string[] {
-    const scopedTools = filterToolsForProfile(tools, options.profile ?? "dev");
+    const profile = options.profile ?? "dev";
+    const scopedTools = filterToolsForProfile(tools, profile);
     const registered: string[] = [];
     for (const tool of scopedTools) {
         if (options.readOnly && !tool.annotations.readOnlyHint) continue;
@@ -173,7 +174,7 @@ export function registerBridgeTools(
             description: tool.description,
             inputSchema: buildToolInputSchema(tool.inputSchema),
             annotations: tool.annotations,
-        }, withRateLimit(options.limiter, createActionToolHandler(bridge, tool, options)));
+        }, withRateLimit(options.limiter, createActionToolHandler(bridge, tool, { ...options, profile })));
         registered.push(tool.name);
     }
     return registered;
@@ -225,6 +226,7 @@ export function createActionToolHandler(
         call: isGuardedWriteMethod(method)
             ? createGuardedWriteHandler(bridge, method, {
                 maxResponseChars: options.maxResponseChars,
+                ...(options.profile ? { profile: options.profile } : {}),
                 ...options.writeGuard,
             })
             : createBridgeToolHandler(bridge, method, {

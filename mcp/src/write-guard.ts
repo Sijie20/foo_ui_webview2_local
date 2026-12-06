@@ -6,6 +6,7 @@ import {
     formatBridgeFailure,
     type BridgeExecutor,
 } from "./bridge-executor.js";
+import type { ToolProfile } from "./bridge-tools.js";
 import { errorResult, jsonResult } from "./tool-results.js";
 
 /** Bridge write methods wrapped by the deterministic lock-check + status-poll guard. */
@@ -39,8 +40,10 @@ export interface WriteLockConflict {
     holder: MetadataWriteLock;
 }
 
-/** Timing and size options for guarded metadata write execution. */
+/** Timing, profile, and size options for guarded metadata write execution. */
 export interface WriteGuardOptions {
+    /** Active MCP tool profile for `allowHydration` default injection (`"user"` -> `false`, `"dev"` -> `true`; defaults to `"user"`). */
+    profile?: ToolProfile;
     /** Maximum character count for text results before truncation. */
     maxResponseChars?: number;
     /** Milliseconds between `metadata.writeStatus` polls (default 200). */
@@ -56,6 +59,21 @@ export interface WriteGuardOptions {
 /** Returns true when `method` must pass through the guarded metadata write sequence. */
 export function isGuardedWriteMethod(method: string): method is GuardedWriteMethod {
     return GUARDED_WRITE_METHODS.has(method);
+}
+
+/**
+ * Resolves the effective `allowHydration` flag sent to the host for a guarded write:
+ * an explicit boolean argument always wins; when omitted, `"dev"` defaults to `true`
+ * and `"user"` defaults to `false` (fail-closed).
+ */
+export function resolveAllowHydration(
+    params: Record<string, unknown>,
+    profile: ToolProfile = "user"
+): boolean {
+    if (typeof params.allowHydration === "boolean") {
+        return params.allowHydration;
+    }
+    return profile === "dev";
 }
 
 /**
@@ -128,10 +146,12 @@ export function findLockConflicts(
 
 /**
  * Wraps `metadata.write` or `metadata.writeBatch` in a deterministic safety sequence:
- * 1. Check `metadata.writeLocks`; abort with structured `WRITE_LOCKED` error on target conflict.
- * 2. Dispatch the write and extract `requestId`.
- * 3. Poll `metadata.writeStatus` every 200ms up to an 8000ms budget.
- * 4. Return a synthesized receipt on terminal phase (`applied` / `rejected` / `cancelled`)
+ * 1. Inject profile-scoped default for `allowHydration` when omitted (`user` -> `false`, `dev` -> `true`).
+ * 2. When `dryRun` is `true`, forward straight to the host for zero-hydration preflight without lock checks or status polling.
+ * 3. Check `metadata.writeLocks`; abort with structured `WRITE_LOCKED` error on target conflict.
+ * 4. Dispatch the write (subject to host cloud-hydration preflight & pre-dispatch gate) and extract `requestId`.
+ * 5. Poll `metadata.writeStatus` every 200ms up to an 8000ms budget.
+ * 6. Return a synthesized receipt on terminal phase (`applied` / `rejected` / `cancelled`)
  *    or a `pending` receipt carrying `requestId` when the budget expires (never re-dispatching),
  *    setting `isError: true` for `rejected` and `isError: false` for `applied`, `cancelled`,
  *    and budget-exceeded `pending`.
@@ -141,6 +161,7 @@ export function createGuardedWriteHandler(
     method: GuardedWriteMethod,
     options: WriteGuardOptions = {}
 ): (params: Record<string, unknown>) => Promise<CallToolResult> {
+    const profile: ToolProfile = options.profile ?? "user";
     const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_WRITE_POLL_INTERVAL_MS;
     const pollBudgetMs = options.pollBudgetMs ?? DEFAULT_WRITE_POLL_BUDGET_MS;
     const now = options.now ?? Date.now;
@@ -148,7 +169,20 @@ export function createGuardedWriteHandler(
     const maxResponseChars = options.maxResponseChars;
 
     return async (params) => {
-        const targetPaths = extractTargetPaths(method, params);
+        const effectiveParams: Record<string, unknown> = {
+            ...params,
+            allowHydration: resolveAllowHydration(params, profile),
+        };
+
+        if (effectiveParams.dryRun === true) {
+            const preflight = await bridge.call(method, effectiveParams);
+            if (!preflight.success) {
+                return errorResult(formatBridgeFailure(preflight));
+            }
+            return jsonResult(preflight.data, maxResponseChars);
+        }
+
+        const targetPaths = extractTargetPaths(method, effectiveParams);
 
         const locksResult = await bridge.call("metadata.writeLocks", {});
         if (!locksResult.success) {
@@ -182,7 +216,7 @@ export function createGuardedWriteHandler(
             }));
         }
 
-        const dispatch = await bridge.call(method, params);
+        const dispatch = await bridge.call(method, effectiveParams);
         if (!dispatch.success) {
             return errorResult(formatBridgeFailure(dispatch));
         }
@@ -269,6 +303,7 @@ function extractLocks(data: unknown): MetadataWriteLock[] {
 }
 
 function isUndispatchedNoOp(method: GuardedWriteMethod, receipt: Record<string, unknown>): boolean {
+    if (receipt.dryRun === true) return true;
     if (method === "metadata.write") {
         if (receipt.dispatched === false) return true;
         if (receipt.dispatched !== true && receipt.note === "No tags to update") return true;

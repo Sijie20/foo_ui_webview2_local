@@ -455,12 +455,13 @@ describe("production MCP tool schemas", () => {
             path: "track.flac",
             tags: { TITLE: "Song", RATING: 5 },
             cueIndex: -1,
+            dryRun: false,
         });
 
         // The declared default of each item member is filled in, as it is for top-level ones.
         expect(actionSchema("metadata.writeBatch").parse({
             items: [{ path: "track.flac" }],
-        })).toEqual({ items: [{ path: "track.flac", cueIndex: -1 }] });
+        })).toEqual({ items: [{ path: "track.flac", cueIndex: -1 }], dryRun: false });
         expect(actionSchema("metadata.writeBatch").safeParse({
             items: [{ path: "track.flac", tag: {} }],
         }).success).toBe(false);
@@ -655,6 +656,8 @@ describe("registerBridgeTools integration", () => {
                 path: "track.flac",
                 tags,
                 cueIndex: -1,
+                dryRun: false,
+                allowHydration: true,
             });
         } finally {
             await h.close();
@@ -760,6 +763,8 @@ describe("registerBridgeTools integration", () => {
             expect(result.isError).not.toBe(true);
             expect(h.call).toHaveBeenCalledWith("metadata.writeBatch", {
                 items: items.map((item) => ({ ...item, cueIndex: -1 })),
+                dryRun: false,
+                allowHydration: true,
             });
         } finally {
             await h.close();

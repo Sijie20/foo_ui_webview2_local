@@ -18,6 +18,7 @@
 #include "api/RatingResolve.h"
 #include "api/TagWriteGuard.h"
 #include "api/TypedApi.h"
+#include "api/WriteCloudPreflight.h"
 #include "api/generated/MetadataSchema.h"
 #include "api/generated/RatingSchema.h"
 #include "domain/PathSecurity.h"
@@ -1229,9 +1230,60 @@ static WritePreparation PrepareTagWrite(const md::WriteParams &p, std::int64_t r
   }
 }
 
+static api::write_cloud_preflight::PreflightInput MakePreflightInput(
+    const std::string &path, int explicitCueIndex) {
+  const auto parsed = ParseSubsongIndex(path, explicitCueIndex);
+  std::string nativePath;
+  SubsongUtils::TryResolveNativeMediaPath(parsed.cleanPath, nativePath);
+  return {path, std::move(nativePath)};
+}
+
+static md::MetadataWritePreflight ToSchemaPreflight(
+    const api::write_cloud_preflight::PreflightSummary &summary) {
+  md::MetadataWritePreflight out;
+  out.trackCount = summary.trackCount;
+  out.fileCount = summary.fileCount;
+  out.estimatedBytes = summary.estimatedBytes;
+  out.unknown = summary.unknown;
+  out.toHydrateTotal = summary.toHydrateTotal;
+  out.truncated = summary.truncated;
+  out.toHydrate.reserve(summary.toHydrate.size());
+  for (const auto &item : summary.toHydrate) {
+    md::MetadataWritePreflightItem entry;
+    entry.path = item.path;
+    entry.filePath = item.filePath;
+    entry.trackCount = item.trackCount;
+    entry.estimatedBytes = item.estimatedBytes;
+    entry.attrs = static_cast<std::int64_t>(item.attrs);
+    out.toHydrate.push_back(std::move(entry));
+  }
+  return out;
+}
+
 // The rating tag fallback and embedded lyrics target share the single-write path.
 static std::variant<md::WriteResult, api::Failure> WriteTagsCore(const md::WriteParams &p) {
   const auto requestId = NextWriteRequestId();
+  const std::array<api::write_cloud_preflight::PreflightInput, 1> preflightInputs{
+      MakePreflightInput(p.path, static_cast<int>(p.cueIndex))};
+
+  if (p.dryRun) {
+    const auto summary = api::write_cloud_preflight::EvaluateWin32(preflightInputs);
+    md::WriteResult result;
+    result.path = p.path;
+    result.note = "Dry run: preflight completed, no write dispatched.";
+    result.dispatched = false;
+    result.dryRun = true;
+    result.preflight = ToSchemaPreflight(summary);
+    result.requestId = requestId;
+    return result;
+  }
+
+  const bool allowHydration = p.allowHydration.value_or(false);
+  if (auto refusal = api::write_cloud_preflight::CheckWriteGateWin32(
+          preflightInputs, allowHydration, "preflight")) {
+    return std::move(*refusal);
+  }
+
   auto prepared = PrepareTagWrite(p, requestId);
   if (auto *failure = std::get_if<api::Failure>(&prepared)) {
     return std::move(*failure);
@@ -1239,7 +1291,24 @@ static std::variant<md::WriteResult, api::Failure> WriteTagsCore(const md::Write
   auto &write = std::get<PreparedTagWrite>(prepared);
   try {
     if (write.pending) {
-      if (auto failure = DispatchSingleWrite(*write.pending, requestId, "write")) {
+      const std::array<const WriteTarget *, 1> targets{&write.pending->target};
+      auto busy = s_writeRegistry.Begin(requestId, targets, false);
+      if (!busy.empty()) {
+        return api::Fail("Metadata file is locked for writing", ApiErrorCode::WRITE_LOCKED,
+                         {{"holder", std::move(busy.front().at("holder"))}});
+      }
+      bool dispatched = false;
+      const auto releaseLock = wil::scope_exit([&] {
+        if (!dispatched) {
+          s_writeRegistry.Finish(write.pending->target, requestId, std::nullopt);
+        }
+      });
+      if (auto refusal = api::write_cloud_preflight::CheckWriteGateWin32(
+              preflightInputs, allowHydration, "pre-dispatch")) {
+        return std::move(*refusal);
+      }
+      dispatched = true;
+      if (auto failure = DispatchWrite(*write.pending, requestId, "write")) {
         return std::move(*failure);
       }
     }
@@ -1258,12 +1327,39 @@ api::Result<md::WriteResult> MetadataWrite(const md::WriteParams &p) {
 //==========================================================================
 api::Result<md::WriteBatchResult> MetadataWriteBatch(const md::WriteBatchParams &p) {
   const auto requestId = NextWriteRequestId();
+  std::vector<api::write_cloud_preflight::PreflightInput> preflightInputs;
+  preflightInputs.reserve(p.items.size());
+  for (const md::MetadataWriteBatchItem &item : p.items) {
+    preflightInputs.push_back(
+        MakePreflightInput(item.path, static_cast<int>(item.cueIndex)));
+  }
+
+  if (p.dryRun) {
+    const auto summary = api::write_cloud_preflight::EvaluateWin32(preflightInputs);
+    md::WriteBatchResult result;
+    result.successCount = 0;
+    result.failCount = 0;
+    result.requestId = requestId;
+    result.dryRun = true;
+    result.preflight = ToSchemaPreflight(summary);
+    return result;
+  }
+
+  const bool allowHydration = p.allowHydration.value_or(false);
+  if (auto refusal = api::write_cloud_preflight::CheckWriteGateWin32(
+          preflightInputs, allowHydration, "preflight")) {
+    return std::move(*refusal);
+  }
+
   std::vector<WritePreparation> prepared;
   std::vector<const WriteTarget *> targets;
+  std::vector<api::write_cloud_preflight::PreflightInput> dispatchPreflightInputs;
   prepared.reserve(p.items.size());
   targets.reserve(p.items.size());
+  dispatchPreflightInputs.reserve(p.items.size());
 
-  for (const md::MetadataWriteBatchItem &item : p.items) {
+  for (size_t i = 0; i < p.items.size(); ++i) {
+    const md::MetadataWriteBatchItem &item = p.items[i];
     // tags is declared as any JSON so that a missing or non-object value is
     // this entry's own error instead of refusing the whole batch.
     if (!item.tags || !item.tags->is_object()) {
@@ -1277,6 +1373,7 @@ api::Result<md::WriteBatchResult> MetadataWriteBatch(const md::WriteBatchParams 
     auto &outcome = prepared.emplace_back(PrepareTagWrite(single, requestId));
     if (const auto *write = std::get_if<PreparedTagWrite>(&outcome); write && write->pending) {
       targets.push_back(&write->pending->target);
+      dispatchPreflightInputs.push_back(preflightInputs[i]);
     }
   }
 
@@ -1292,6 +1389,12 @@ api::Result<md::WriteBatchResult> MetadataWriteBatch(const md::WriteBatchParams 
       s_writeRegistry.Finish(*targets[nextTarget], requestId, std::nullopt);
     }
   });
+  if (!dispatchPreflightInputs.empty()) {
+    if (auto refusal = api::write_cloud_preflight::CheckWriteGateWin32(
+            dispatchPreflightInputs, allowHydration, "pre-dispatch")) {
+      return std::move(*refusal);
+    }
+  }
   std::int64_t successCount = 0;
   std::vector<md::MetadataWriteBatchError> errors;
   for (size_t i = 0; i < prepared.size(); ++i) {

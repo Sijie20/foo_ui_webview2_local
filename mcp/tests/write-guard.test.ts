@@ -17,6 +17,7 @@ import {
     DEFAULT_WRITE_POLL_INTERVAL_MS,
     findLockConflicts,
     normalizeWriteTargetPath,
+    resolveAllowHydration,
     type WriteGuardOptions,
 } from "../src/write-guard.js";
 
@@ -456,6 +457,220 @@ describe("guarded metadata write sequence", () => {
                 const parsed = JSON.parse(resultText(res));
                 expect(parsed.requestId, profile).toBe(91);
                 expect(parsed.writeStatus.phase, profile).toBe("rejected");
+            } finally {
+                await h.close();
+            }
+        }
+    });
+});
+
+describe("cloud preflight: allowHydration profile defaults, dryRun, and hydration gate", () => {
+    it("resolveAllowHydration injects false for user, true for dev, and respects explicit overrides", () => {
+        expect(resolveAllowHydration({}, "user")).toBe(false);
+        expect(resolveAllowHydration({}, "dev")).toBe(true);
+        expect(resolveAllowHydration({})).toBe(false);
+        expect(resolveAllowHydration({ allowHydration: true }, "user")).toBe(true);
+        expect(resolveAllowHydration({ allowHydration: false }, "user")).toBe(false);
+        expect(resolveAllowHydration({ allowHydration: false }, "dev")).toBe(false);
+        expect(resolveAllowHydration({ allowHydration: true }, "dev")).toBe(true);
+    });
+
+    it("injects profile-based allowHydration defaults and honors explicit overrides over MCP transport", async () => {
+        const cases: Array<{
+            profile: ToolProfile;
+            action: "metadata.write" | "metadata.writeBatch";
+            explicit?: boolean;
+            expected: boolean;
+        }> = [
+            { profile: "user", action: "metadata.write", expected: false },
+            { profile: "dev", action: "metadata.write", expected: true },
+            { profile: "user", action: "metadata.write", explicit: true, expected: true },
+            { profile: "dev", action: "metadata.write", explicit: false, expected: false },
+            { profile: "user", action: "metadata.writeBatch", expected: false },
+            { profile: "dev", action: "metadata.writeBatch", expected: true },
+            { profile: "user", action: "metadata.writeBatch", explicit: true, expected: true },
+            { profile: "dev", action: "metadata.writeBatch", explicit: false, expected: false },
+        ];
+
+        for (const tc of cases) {
+            const label = `${tc.profile}:${tc.action}:explicit=${String(tc.explicit)}`;
+            const clock = createFakeClock();
+            const receivedParams: Array<Record<string, unknown> | undefined> = [];
+            const h = await createTrackWriteHarness(
+                async (method, params) => {
+                    if (method === "metadata.writeLocks") return { success: true, data: { locks: [] } };
+                    if (method === "metadata.write") {
+                        receivedParams.push(params);
+                        return { success: true, data: { path: "D:\\OneDrive\\a.flac", dispatched: true, requestId: 501 } };
+                    }
+                    if (method === "metadata.writeBatch") {
+                        receivedParams.push(params);
+                        return { success: true, data: { successCount: 1, failCount: 0, errors: [], requestId: 502 } };
+                    }
+                    if (method === "metadata.writeStatus") {
+                        return { success: true, data: { requestId: params?.requestId, phase: "applied", code: 0, status: "success" } };
+                    }
+                    throw new Error(`unexpected method ${method}`);
+                },
+                {
+                    profile: tc.profile,
+                    writeGuard: { now: clock.now, sleep: clock.sleep },
+                }
+            );
+            try {
+                const args: Record<string, unknown> = tc.action === "metadata.write"
+                    ? { action: tc.action, path: "D:\\OneDrive\\a.flac", tags: { TITLE: "T" } }
+                    : { action: tc.action, items: [{ path: "D:\\OneDrive\\a.flac", tags: { TITLE: "T" } }] };
+                if (tc.explicit !== undefined) {
+                    args.allowHydration = tc.explicit;
+                }
+                const res = await h.client.callTool({ name: "fb2k_track_write", arguments: args });
+                expect(res.isError, label).toBe(false);
+                expect(receivedParams, label).toHaveLength(1);
+                expect(receivedParams[0]?.allowHydration, label).toBe(tc.expected);
+            } finally {
+                await h.close();
+            }
+        }
+    });
+
+    it("dryRun returns preflight summary directly without writeLocks or writeStatus polling", async () => {
+        const preflightPayload = {
+            trackCount: 3,
+            fileCount: 2,
+            estimatedBytes: 42000000,
+            unknown: 1,
+            toHydrateTotal: 52,
+            truncated: true,
+            toHydrate: [
+                {
+                    path: "D:\\OneDrive\\disc.cue|subsong:1",
+                    filePath: "D:\\OneDrive\\disc.cue",
+                    trackCount: 2,
+                    estimatedBytes: 42000000,
+                    attrs: 0x00400000,
+                },
+            ],
+        };
+
+        for (const action of ["metadata.write", "metadata.writeBatch"] as const) {
+            const h = await createTrackWriteHarness(
+                async (method, params) => {
+                    if (method === "metadata.writeLocks" || method === "metadata.writeStatus") {
+                        throw new Error(`dryRun must not call ${method}`);
+                    }
+                    expect(params?.dryRun).toBe(true);
+                    if (method === "metadata.write") {
+                        return {
+                            success: true,
+                            data: {
+                                path: "D:\\OneDrive\\disc.cue|subsong:1",
+                                note: "Dry run: preflight completed, no write dispatched.",
+                                dispatched: false,
+                                dryRun: true,
+                                requestId: 601,
+                                preflight: preflightPayload,
+                            },
+                        };
+                    }
+                    if (method === "metadata.writeBatch") {
+                        return {
+                            success: true,
+                            data: {
+                                successCount: 0,
+                                failCount: 0,
+                                errors: [],
+                                requestId: 602,
+                                dryRun: true,
+                                preflight: preflightPayload,
+                            },
+                        };
+                    }
+                    throw new Error(`unexpected method ${method}`);
+                },
+                { profile: "user" }
+            );
+            try {
+                const args = action === "metadata.write"
+                    ? { action, path: "D:\\OneDrive\\disc.cue|subsong:1", tags: { TITLE: "X" }, dryRun: true }
+                    : {
+                        action,
+                        items: [
+                            { path: "D:\\OneDrive\\disc.cue|subsong:1", tags: { TITLE: "X" } },
+                            { path: "D:\\OneDrive\\disc.cue|subsong:2", tags: { TITLE: "Y" } },
+                            { path: "http://stream.example/live.mp3", tags: { TITLE: "Z" } },
+                        ],
+                        dryRun: true,
+                    };
+                const res = await h.client.callTool({ name: "fb2k_track_write", arguments: args });
+                expect(res.isError, action).not.toBe(true);
+                const parsed = JSON.parse(resultText(res));
+                expect(parsed.dryRun, action).toBe(true);
+                expect(parsed.preflight, action).toEqual(preflightPayload);
+                expect(h.call.mock.calls.map(([m]) => m), action).toEqual([action]);
+            } finally {
+                await h.close();
+            }
+        }
+    });
+
+    it("surfaces structured CLOUD_HYDRATION_REQUIRED gate errors (preflight and pre-dispatch TOCTOU) without polling", async () => {
+        for (const stage of ["preflight", "pre-dispatch"] as const) {
+            const details = {
+                stage,
+                trackCount: 2,
+                fileCount: 1,
+                estimatedBytes: 12345678,
+                unknown: 0,
+                toHydrateTotal: 1,
+                truncated: false,
+                toHydrate: [
+                    {
+                        path: "D:\\OneDrive\\album.flac|subsong:1",
+                        filePath: "D:\\OneDrive\\album.flac",
+                        trackCount: 2,
+                        estimatedBytes: 12345678,
+                        attrs: 0x00400000,
+                    },
+                ],
+            };
+            const h = await createTrackWriteHarness(
+                async (method, params) => {
+                    if (method === "metadata.writeLocks") return { success: true, data: { locks: [] } };
+                    if (method === "metadata.writeBatch") {
+                        expect(params?.allowHydration).toBe(false);
+                        return {
+                            success: false,
+                            error: "Target file is a cloud placeholder and requires hydration; pass allowHydration: true to proceed",
+                            code: "CLOUD_HYDRATION_REQUIRED",
+                            details,
+                        };
+                    }
+                    throw new Error(`unexpected method ${method}`);
+                },
+                { profile: "user" }
+            );
+            try {
+                const res = await h.client.callTool({
+                    name: "fb2k_track_write",
+                    arguments: {
+                        action: "metadata.writeBatch",
+                        items: [
+                            { path: "D:\\OneDrive\\album.flac|subsong:1", tags: { TITLE: "One" } },
+                            { path: "D:\\OneDrive\\album.flac|subsong:2", tags: { TITLE: "Two" } },
+                        ],
+                    },
+                });
+                expect(res.isError, stage).toBe(true);
+                const body = resultText(res);
+                expect(body, stage).toContain("Code: CLOUD_HYDRATION_REQUIRED");
+                const detailsMatch = /^Details:\s*(.+)$/m.exec(body);
+                expect(detailsMatch, stage).not.toBeNull();
+                expect(JSON.parse(detailsMatch![1]), stage).toEqual(details);
+                expect(h.call.mock.calls.map(([m]) => m), stage).toEqual([
+                    "metadata.writeLocks",
+                    "metadata.writeBatch",
+                ]);
             } finally {
                 await h.close();
             }

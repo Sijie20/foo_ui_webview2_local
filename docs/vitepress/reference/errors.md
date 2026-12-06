@@ -88,6 +88,7 @@ Invalid requests or unknown methods are rejected by BridgeCore before a handler 
 | `STALE_TARGET` | Target version or state is outdated (optimistic concurrency conflict) |
 | `LOCKED` | Playlist or resource is locked |
 | `WRITE_LOCKED` | A tag-write request already holds the component's lock for a target file |
+| `CLOUD_HYDRATION_REQUIRED` | One or more target files are online-only/offline cloud placeholders and `allowHydration` is `false` |
 | `NOT_SUPPORTED` | The environment or the data does not support this operation |
 | `PANEL_MODE_UNSUPPORTED` | Called from a DUI/CUI panel, but the method needs the standalone main window. Use `window.getMode` to learn the mode beforehand |
 | `LIBRARY_DISABLED` | Media library is disabled |

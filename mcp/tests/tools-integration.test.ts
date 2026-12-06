@@ -219,7 +219,12 @@ describe("覆盖表的限制", () => {
         // playlist 必填时再给 playlistGuid 就是两者都给，宿主以 INVALID_PARAMS 拒绝
         expect(keys("playlist.remove")).toEqual(["playlist"]);
         expect(keys("playlist.create")).toEqual(["name", "position"]);
-        expect(keys("metadata.write")).toEqual(["path", "tags", "cueIndex"]);
+        expect(keys("metadata.write")).toEqual(["path", "tags", "cueIndex", "dryRun", "allowHydration"]);
+        expect(keys("metadata.writeBatch")).toEqual(["items", "dryRun", "allowHydration"]);
+        expect(property("metadata.write", "dryRun").default).toBe(false);
+        expect(property("metadata.write", "allowHydration").default).toBeUndefined();
+        expect(property("metadata.writeBatch", "dryRun").default).toBe(false);
+        expect(property("metadata.writeBatch", "allowHydration").default).toBeUndefined();
     });
 
     it("合并 schema 不暴露会内联封面的参数", () => {

@@ -493,7 +493,7 @@ Report the local/cloud state of media paths from file attributes alone. No file 
 | `states[].path` | `string` | The path as given for `paths`, or the native child path for `directory`. |
 | `states[].exists` | `boolean` | Whether the path exists on disk. A cloud placeholder does exist. |
 | `states[].local` | `boolean` | Whether the path exists and its content is local, i.e. reading it would not need the cloud to supply data. |
-| `states[].placeholder` | `boolean` | Whether the path exists and is a cloud placeholder that would be hydrated by a read (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` set). Directory entries are the same shape: the directory itself being a placeholder is reported here too. |
+| `states[].placeholder` | `boolean` | Whether the path exists and is a cloud placeholder or offline-tiered entry that would be hydrated by a read (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`, `FILE_ATTRIBUTE_RECALL_ON_OPEN`, or `FILE_ATTRIBUTE_OFFLINE` set). Directory entries are the same shape: the directory itself being a placeholder is reported here too. |
 | `states[].attrs` | `integer` | Raw Win32 file attribute bits (`GetFileAttributesW`), present when `exists` is `true`. `FILE_ATTRIBUTE_DIRECTORY` (`0x10`) tells a directory entry from a file entry. |
 
 `success` is `true` on success. On failure the response is `{ success: false, error, code }`; see [Error codes](../reference/errors.md) for `code`.

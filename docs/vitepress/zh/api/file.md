@@ -484,7 +484,7 @@ fb2k.on('file:opComplete', ({ operationId, successCount, cancelled }) => {
 | `states[].path` | `string` | `paths` 模式下原样给出的路径；`directory` 模式下子项的原生路径。 |
 | `states[].exists` | `boolean` | 路径在盘上是否存在。云占位符算存在。 |
 | `states[].local` | `boolean` | 路径存在且内容在本地，即读取它不需要云端再提供数据。 |
-| `states[].placeholder` | `boolean` | 路径存在且是读取时会水合的云占位符（`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` 置位）。目录项同样按此形状报告：目录本身是占位符也记在这里。 |
+| `states[].placeholder` | `boolean` | 路径存在且是读取时会水合的云占位符或脱机文件（`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`、 `FILE_ATTRIBUTE_RECALL_ON_OPEN` 或 `FILE_ATTRIBUTE_OFFLINE` 任一置位）。目录项同样按此形状报告：目录本身是占位符也记在这里。 |
 | `states[].attrs` | `integer` | 原始 Win32 文件属性位（`GetFileAttributesW`），`exists` 为 `true` 时出现。 `FILE_ATTRIBUTE_DIRECTORY`（`0x10`）用于区分目录项与文件项。 |
 
 成功时 `success` 为 `true`；失败时返回 `{ success: false, error, code }`，`code` 见[错误码](../reference/errors.md)。

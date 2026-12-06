@@ -64,11 +64,13 @@ interface CloudPathState {
   local: boolean;
 
   /**
-   * Whether the path exists and is a cloud placeholder that would be hydrated by a read
-   * (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` set). Directory entries are the same shape:
-   * the directory itself being a placeholder is reported here too.
-   * @zh 路径存在且是读取时会水合的云占位符（`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` 置位）。
-   * 目录项同样按此形状报告：目录本身是占位符也记在这里。
+   * Whether the path exists and is a cloud placeholder or offline-tiered entry that would be
+   * hydrated by a read (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`, `FILE_ATTRIBUTE_RECALL_ON_OPEN`,
+   * or `FILE_ATTRIBUTE_OFFLINE` set). Directory entries are the same shape: the directory itself
+   * being a placeholder is reported here too.
+   * @zh 路径存在且是读取时会水合的云占位符或脱机文件（`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`、
+   * `FILE_ATTRIBUTE_RECALL_ON_OPEN` 或 `FILE_ATTRIBUTE_OFFLINE` 任一置位）。目录项同样按此形状报告：
+   * 目录本身是占位符也记在这里。
    */
   placeholder: boolean;
 
