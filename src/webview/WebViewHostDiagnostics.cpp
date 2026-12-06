@@ -61,6 +61,21 @@ namespace {
         }
     }
 
+    int ExtractJsonNonNegativeInt(const std::wstring& jsonText, const wchar_t* keyPrefix) {
+        const size_t pos = jsonText.find(keyPrefix);
+        if (pos == std::wstring::npos) return -1;
+        size_t i = pos + wcslen(keyPrefix);
+        while (i < jsonText.size() && (jsonText[i] == L' ' || jsonText[i] == L'\t')) ++i;
+        if (i >= jsonText.size() || jsonText[i] < L'0' || jsonText[i] > L'9') return -1;
+        int parsed = 0;
+        while (i < jsonText.size() && jsonText[i] >= L'0' && jsonText[i] <= L'9') {
+            if (parsed > 1000000) break;
+            parsed = parsed * 10 + static_cast<int>(jsonText[i] - L'0');
+            ++i;
+        }
+        return parsed;
+    }
+
     const char* ProcessElevation() {
         HANDLE token = nullptr;
         if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return "?";
@@ -256,11 +271,14 @@ HRESULT WebViewHost::ProbePageHealth(const PageHealthCallback& callback) {
     static constexpr wchar_t kHealthProbe[] = LR"(
         (() => {
             try {
+                const de = document.documentElement;
                 return {
                     readyState: document.readyState,
                     href: location.href,
-                    hasDocumentElement: !!document.documentElement,
-                    hasBridge: !!window.fb2k
+                    hasDocumentElement: !!de,
+                    hasBridge: !!window.fb2k,
+                    clientWidth: de ? de.clientWidth : 0,
+                    clientHeight: de ? de.clientHeight : 0
                 };
             } catch (_) {
                 return { readyState: "error" };
@@ -278,6 +296,8 @@ HRESULT WebViewHost::ProbePageHealth(const PageHealthCallback& callback) {
                     bool hasRealLocation = false;
                     bool hasDocumentElement = false;
                     bool hasBridge = false;
+                    int clientWidth = -1;
+                    int clientHeight = -1;
                     if (SUCCEEDED(result) && resultJson) {
                         const std::wstring value(resultJson);
                         hasReadyState =
@@ -290,6 +310,8 @@ HRESULT WebViewHost::ProbePageHealth(const PageHealthCallback& callback) {
                         hasDocumentElement =
                             value.find(L"\"hasDocumentElement\":true") != std::wstring::npos;
                         hasBridge = value.find(L"\"hasBridge\":true") != std::wstring::npos;
+                        clientWidth = ExtractJsonNonNegativeInt(value, L"\"clientWidth\":");
+                        clientHeight = ExtractJsonNonNegativeInt(value, L"\"clientHeight\":");
                         healthy = hasReadyState && hasRealLocation &&
                             hasDocumentElement && hasBridge;
                     }
@@ -304,6 +326,8 @@ HRESULT WebViewHost::ProbePageHealth(const PageHealthCallback& callback) {
                                << " realLocation=" << (hasRealLocation ? 1 : 0)
                                << " documentElement=" << (hasDocumentElement ? 1 : 0)
                                << " bridge=" << (hasBridge ? 1 : 0)
+                               << " clientWidth=" << clientWidth
+                               << " clientHeight=" << clientHeight
                                << " resultChars=" << (resultJson ? wcslen(resultJson) : 0);
                     WebViewHost::WriteLifecycleLog(completion.str());
                     if (callback) callback(healthy);

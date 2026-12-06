@@ -169,7 +169,14 @@ WindowChromeApplyResult WindowChromeApplier::Apply(const WindowChromeApplyHooks&
 
     if (webViewReady &&
         (request.forceRefresh || request.state.backdropPolicy.reapplyOnActivate)) {
-        hooks.webView->SetBoundsVisible(IsWindowVisible(hooks.hwnd) != FALSE && IsIconic(hooks.hwnd) == FALSE);
+        if (IsWindowVisible(hooks.hwnd) != FALSE && IsIconic(hooks.hwnd) == FALSE) {
+            hooks.webView->SyncBoundsFromParent(true, "chrome-apply");
+        } else {
+            // 窗口隐藏（含 WM_SHOWWINDOW 尚未置位 WS_VISIBLE）或最小化期间禁止
+            // SetBoundsVisible(false) 下发 0×0 导致视口塌陷成 2×2；仅标记 dirty，
+            // 待窗口真正可见/恢复时再强制重下有效客户区 bounds。
+            hooks.webView->MarkBoundsDirty();
+        }
     }
 
     if (hooks.afterBackdropApplied) {

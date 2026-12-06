@@ -12,12 +12,37 @@
 
 using namespace Microsoft::WRL;
 
-void WebViewHost::Resize(int width, int height) {
-    RECT bounds = { 0, 0, width, height };
-    Resize(bounds);
+namespace {
+
+webview_bounds_policy::BoundsRect ToBoundsRect(const RECT& rect) noexcept {
+    return {rect.left, rect.top, rect.right, rect.bottom};
 }
 
-void WebViewHost::Resize(const RECT& bounds) {
+const char* SkipReasonText(webview_bounds_policy::SkipReason reason) noexcept {
+    switch (reason) {
+        case webview_bounds_policy::SkipReason::ParentMinimized:
+            return "parent-minimized";
+        case webview_bounds_policy::SkipReason::DegenerateBounds:
+            return "degenerate-bounds";
+        case webview_bounds_policy::SkipReason::None:
+        default:
+            return "none";
+    }
+}
+
+std::string FormatRectTuple(const RECT& rect) {
+    return "(" + std::to_string(rect.left) + "," + std::to_string(rect.top) + "," +
+           std::to_string(rect.right) + "," + std::to_string(rect.bottom) + ")";
+}
+
+}  // namespace
+
+bool WebViewHost::IsParentMinimized() const noexcept {
+    return parentHwnd_ && IsWindow(parentHwnd_) && IsIconic(parentHwnd_) != FALSE;
+}
+
+bool WebViewHost::ApplyBoundsInternal(const RECT& bounds, const char* reason, bool logLifecycle) {
+    HRESULT putHr = E_POINTER;
     if (controller_) {
         // DPI 变化后各窗口都会按新尺寸 Resize，比例在这里跟上
         SyncRasterizationScale();
@@ -27,7 +52,12 @@ void WebViewHost::Resize(const RECT& bounds) {
             LOG("WebViewHost::Resize - Bounds: ", bounds.left, ",", bounds.top, " to ", bounds.right, ",", bounds.bottom);
         }
         window_behavior_trace::Com(parentHwnd_, "controller.put_Bounds", bounds);
-        controller_->put_Bounds(bounds);
+        putHr = controller_->put_Bounds(bounds);
+        if (SUCCEEDED(putHr)) {
+            boundsTracker_.RecordApplied(ToBoundsRect(bounds));
+        } else {
+            boundsTracker_.MarkDirty();
+        }
         
         // 如果当前是透明模式，resize 后需要重新应用透明背景
         // WebView2 的 put_Bounds 可能会重置背景颜色
@@ -40,15 +70,17 @@ void WebViewHost::Resize(const RECT& bounds) {
                 controller2->put_DefaultBackgroundColor(bgColor);
             }
         }
+    } else {
+        boundsTracker_.MarkDirty();
     }
     
     // 同步 DirectComposition visual 裁剪矩形，防止合成层渲染溢出窗口边界
     if (dcompRootVisual_) {
         D2D1_RECT_F clipRect = {
-            (float)bounds.left,
-            (float)bounds.top,
-            (float)bounds.right,
-            (float)bounds.bottom
+            static_cast<float>(bounds.left),
+            static_cast<float>(bounds.top),
+            static_cast<float>(bounds.right),
+            static_cast<float>(bounds.bottom)
         };
         window_behavior_trace::Com(parentHwnd_, "dcomp.SetClip", bounds);
         dcompRootVisual_->SetClip(clipRect);
@@ -57,6 +89,124 @@ void WebViewHost::Resize(const RECT& bounds) {
             dcompDevice_->Commit();
         }
     }
+
+    if (logLifecycle || FAILED(putHr)) {
+        RECT clientRect{};
+        const bool hasClient = parentHwnd_ && IsWindow(parentHwnd_) &&
+            GetClientRect(parentHwnd_, &clientRect) != FALSE;
+        std::ostringstream detail;
+        detail << "reason=" << (reason && reason[0] ? reason : "-")
+               << " requested=" << FormatRectTuple(bounds)
+               << " requestedSize=" << (bounds.right - bounds.left) << 'x' << (bounds.bottom - bounds.top)
+               << " clientSize="
+               << (hasClient
+                       ? (std::to_string(clientRect.right - clientRect.left) + "x" +
+                          std::to_string(clientRect.bottom - clientRect.top))
+                       : std::string("N/A"))
+               << " putHr=0x" << pfc::format_hex(static_cast<uint32_t>(putHr))
+               << " dirty=" << (boundsTracker_.IsDirty() ? 1 : 0);
+        LogLifecycle(SUCCEEDED(putHr) ? "bounds.applied" : "bounds.apply-failed", detail.str());
+    }
+
+    return SUCCEEDED(putHr);
+}
+
+void WebViewHost::ApplyCollapsedBounds(const char* reason) {
+    const RECT zeroBounds{0, 0, 0, 0};
+    boundsTracker_.RecordCollapsed();
+    if (controller_) {
+        window_behavior_trace::Com(parentHwnd_, "controller.put_Bounds", zeroBounds);
+        controller_->put_Bounds(zeroBounds);
+    }
+    if (dcompRootVisual_) {
+        const D2D1_RECT_F clipRect = {0.0f, 0.0f, 0.0f, 0.0f};
+        window_behavior_trace::Com(parentHwnd_, "dcomp.SetClip", zeroBounds);
+        dcompRootVisual_->SetClip(clipRect);
+        if (dcompDevice_) {
+            window_behavior_trace::Com(parentHwnd_, "dcomp.Commit");
+            dcompDevice_->Commit();
+        }
+    }
+    LogLifecycle("bounds.collapsed",
+        std::string("reason=") + (reason && reason[0] ? reason : "-"));
+}
+
+void WebViewHost::Resize(int width, int height) {
+    RECT bounds = { 0, 0, width, height };
+    Resize(bounds);
+}
+
+void WebViewHost::Resize(const RECT& bounds) {
+    const bool wasDirtyBefore = boundsTracker_.IsDirty();
+    const bool parentMinimized = IsParentMinimized();
+    const auto decision = boundsTracker_.EvaluateResize(ToBoundsRect(bounds), parentMinimized);
+    if (decision.action == webview_bounds_policy::BoundsAction::SkipDirty) {
+        if (!wasDirtyBefore || WindowChromeTrace::AuxiliaryTraceEnabled()) {
+            std::ostringstream detail;
+            detail << "source=resize"
+                   << " skipReason=" << SkipReasonText(decision.skipReason)
+                   << " requested=" << FormatRectTuple(bounds)
+                   << " requestedSize=" << (bounds.right - bounds.left) << 'x' << (bounds.bottom - bounds.top)
+                   << " parentMinimized=" << (parentMinimized ? 1 : 0);
+            LogLifecycle("bounds.skipped", detail.str());
+        }
+        return;
+    }
+
+    ApplyBoundsInternal(
+        bounds,
+        decision.forcedByDirty ? "resize-from-dirty" : "resize",
+        /*logLifecycle=*/decision.forcedByDirty);
+}
+
+bool WebViewHost::SyncBoundsFromParent(bool force, const char* reason) {
+    if (!controller_ || !parentHwnd_ || !IsWindow(parentHwnd_)) {
+        boundsTracker_.MarkDirty();
+        return false;
+    }
+
+    const bool wasDirtyBefore = boundsTracker_.IsDirty();
+    const bool parentMinimized = IsParentMinimized();
+    RECT clientRect{};
+    if (!GetClientRect(parentHwnd_, &clientRect)) {
+        boundsTracker_.MarkDirty();
+        return false;
+    }
+
+    RECT actualBounds{};
+    const bool hasActual = SUCCEEDED(controller_->get_Bounds(&actualBounds));
+    const auto decision = boundsTracker_.EvaluateSync(
+        ToBoundsRect(clientRect),
+        parentMinimized,
+        hasActual,
+        ToBoundsRect(actualBounds),
+        force);
+
+    if (decision.action == webview_bounds_policy::BoundsAction::SkipDirty) {
+        if (!wasDirtyBefore || WindowChromeTrace::AuxiliaryTraceEnabled()) {
+            std::ostringstream detail;
+            detail << "source=sync"
+                   << " reason=" << (reason && reason[0] ? reason : "-")
+                   << " skipReason=" << SkipReasonText(decision.skipReason)
+                   << " client=" << FormatRectTuple(clientRect)
+                   << " clientSize=" << (clientRect.right - clientRect.left) << 'x' << (clientRect.bottom - clientRect.top)
+                   << " parentMinimized=" << (parentMinimized ? 1 : 0);
+            LogLifecycle("bounds.skipped", detail.str());
+        }
+        return false;
+    }
+
+    if (decision.action == webview_bounds_policy::BoundsAction::NoOp) {
+        return true;
+    }
+
+    std::ostringstream applyReason;
+    applyReason << (reason && reason[0] ? reason : "sync")
+                << "(dirty=" << (decision.forcedByDirty ? 1 : 0)
+                << ",mismatch=" << (decision.forcedByActualMismatch ? 1 : 0)
+                << ",force=" << (decision.forcedByCaller ? 1 : 0) << ')';
+    const std::string applyReasonText = applyReason.str();
+    return ApplyBoundsInternal(clientRect, applyReasonText.c_str(), /*logLifecycle=*/true);
 }
 
 bool WebViewHost::SetVisible(bool visible) {
@@ -112,11 +262,19 @@ bool WebViewHost::SetVisible(bool visible) {
     // 可再生流节约（频谱 / timeHighRes）以此为权威判定，恢复后下一拍自然出帧。
     suspendState_->pageHidden.store(!visible, std::memory_order_release);
 
-    if (visible && dcompDevice_) {
-        // 锁屏解除后即使 controller 已恢复，DComp target 也可能尚未收到新的
-        // present。提交现有视觉树，后续 surface convergence 再执行 bounds nudge。
-        window_behavior_trace::Com(parentHwnd_, "dcomp.Commit");
-        dcompDevice_->Commit();
+    if (!visible) {
+        // 隐藏期间标记 bounds dirty，确保恢复可见时即使尺寸未变也会强制重下一次。
+        boundsTracker_.MarkDirty();
+    } else {
+        // 窗口恢复/显示时强制按父窗口客户区重下 bounds（若此刻仍最小化或客户区为 0，
+        // SyncBoundsFromParent 会安全跳过并维持 dirty，留待后续恢复消息补齐）。
+        SyncBoundsFromParent(/*force=*/true, "set-visible");
+        if (dcompDevice_) {
+            // 锁屏解除后即使 controller 已恢复，DComp target 也可能尚未收到新的
+            // present。提交现有视觉树，后续 surface convergence 再执行 bounds nudge。
+            window_behavior_trace::Com(parentHwnd_, "dcomp.Commit");
+            dcompDevice_->Commit();
+        }
     }
     LogLifecycle("visibility.confirmed",
         std::string("requested=") + (visible ? "1" : "0"));
@@ -260,16 +418,19 @@ void WebViewHost::KeepRunningWhileHidden(bool keep) {
 
 void WebViewHost::SetBoundsVisible(bool visible) {
     // Don't use put_IsVisible(). It hides the host window.
-    // Use put_Bounds({0,0,0,0}) to hide WebView content instead.
+    // Use put_Bounds({0,0,0,0}) to hide WebView content instead (DUI edit mode /
+    // pooled menu overlay only; minimized windows must never write 0x0 bounds).
     if (!controller_) return;
     
     if (visible) {
-        RECT bounds{};
-        if (parentHwnd_ && GetClientRect(parentHwnd_, &bounds)) {
-            Resize(bounds);
-        }
+        SyncBoundsFromParent(/*force=*/true, "set-bounds-visible");
     } else {
-        Resize(RECT{0, 0, 0, 0});
+        const bool parentMinimized = IsParentMinimized();
+        if (!boundsTracker_.AllowExplicitCollapse(parentMinimized)) {
+            LogLifecycle("bounds.collapse-skipped", "reason=parent-minimized");
+            return;
+        }
+        ApplyCollapsedBounds("set-bounds-visible-false");
         if (parentHwnd_) {
             InvalidateRect(parentHwnd_, nullptr, TRUE);
         }
