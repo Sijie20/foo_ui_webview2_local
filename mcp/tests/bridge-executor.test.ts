@@ -339,15 +339,15 @@ describe("createBridgeToolHandler", () => {
         expect(await handler({})).toEqual({ content: [{ type: "text", text: "null" }] });
     });
 
-    it("超过上限的结果被截断并附说明", async () => {
+    it("超过上限的结果返回合法的截断 JSON", async () => {
         const call = vi.fn().mockResolvedValue({ success: true, data: "x".repeat(50) });
         const handler = createBridgeToolHandler({ call }, "playback.getState", { maxResponseChars: 20 });
 
         const result = await handler({});
         const text = (result.content[0] as { text: string }).text;
 
-        expect(text.startsWith('"xxxxxxxxxxxxxxxxxxx')).toBe(true);
-        expect(text).toContain("[Truncated: the result has 52 characters and this server returns at most 20.");
+        expect(text.length).toBeLessThanOrEqual(20);
+        expect(JSON.parse(text)).toMatchObject({ truncated: true });
     });
 
     describe("image 字段", () => {
@@ -407,13 +407,15 @@ describe("createBridgeToolHandler", () => {
             }
         });
 
-        it("文本部分仍受字符上限约束，图片不受", async () => {
+        it("文本部分仍受字符上限约束且保持合法 JSON，图片不受", async () => {
             const result = await picture(
                 { note: "x".repeat(50), dataUrl: `data:image/png;base64,${png}` },
                 { maxResponseChars: 20 }
             );
 
-            expect((result.content[0] as { text: string }).text).toContain("[Truncated:");
+            const text = (result.content[0] as { text: string }).text;
+            expect(text.length).toBeLessThanOrEqual(20);
+            expect(JSON.parse(text)).toMatchObject({ truncated: true });
             expect(result.content[1]).toEqual({ type: "image", data: png, mimeType: "image/png" });
         });
     });
