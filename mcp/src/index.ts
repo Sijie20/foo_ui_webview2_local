@@ -12,10 +12,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import { CdpClient } from "./cdp-client.js";
 import { BridgeExecutor } from "./bridge-executor.js";
-import { registerBridgeTools } from "./bridge-tools.js";
+import { registerServerTools, resolveToolProfile } from "./bridge-tools.js";
 import { GuardedStdioServerTransport } from "./guarded-stdio-transport.js";
 import { logger } from "./logger.js";
-import { registerPageTools } from "./page-tools.js";
 import { CallRateLimiter } from "./rate-limit.js";
 import { DEFAULT_MAX_IMAGE_BYTES, DEFAULT_MAX_RESPONSE_CHARS } from "./tool-results.js";
 import { bridgeTools } from "./generated/bridge-tools.js";
@@ -40,6 +39,7 @@ const CDP_HOST = process.env.FB2K_CDP_HOST || "localhost";
 const CDP_TARGET_URL = process.env.FB2K_CDP_TARGET_URL || "";
 
 // ── Tool options ──
+const TOOL_PROFILE = resolveToolProfile(process.env.FB2K_TOOL_PROFILE);
 const READ_ONLY = flag("FB2K_READ_ONLY");
 const ENABLE_EVAL = flag("FB2K_ENABLE_EVAL");
 const MAX_RESPONSE_CHARS = positiveInt("FB2K_MAX_RESPONSE_CHARS", DEFAULT_MAX_RESPONSE_CHARS);
@@ -59,20 +59,14 @@ const limiter = new CallRateLimiter();
 
 const server = new McpServer({ name: "foo-ui-webview2-mcp", version });
 
-const tools = [
-    ...registerBridgeTools(server, bridge, bridgeTools, {
-        readOnly: READ_ONLY,
-        maxResponseChars: MAX_RESPONSE_CHARS,
-        maxImageBytes: MAX_IMAGE_BYTES,
-        limiter,
-    }),
-    ...registerPageTools(server, bridge, {
-        readOnly: READ_ONLY,
-        enableEval: ENABLE_EVAL,
-        maxResponseChars: MAX_RESPONSE_CHARS,
-        limiter,
-    }),
-];
+const tools = registerServerTools(server, bridge, bridgeTools, {
+    profile: TOOL_PROFILE,
+    readOnly: READ_ONLY,
+    enableEval: ENABLE_EVAL,
+    maxResponseChars: MAX_RESPONSE_CHARS,
+    maxImageBytes: MAX_IMAGE_BYTES,
+    limiter,
+});
 
 // ── Startup ──
 
@@ -81,6 +75,7 @@ async function main() {
     await server.connect(transport);
     logger.info("Server started", {
         version,
+        profile: TOOL_PROFILE,
         cdpHost: CDP_HOST,
         cdpPort: CDP_PORT,
         readOnly: READ_ONLY,
